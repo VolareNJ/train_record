@@ -93,30 +93,35 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             text.phase_missing_hint,
             Some(crate::ui::secondary_button(
                 text.manage_phase,
-                crate::app::Message::Nav(crate::app::Nav::Phases),
+                crate::app::Message::Nav(crate::app::Nav::Home(crate::app::Tab::Training)),
             )),
         );
     };
 
-    let header = crate::ui::card(
+    let header = crate::ui::hero_card(
         iced::widget::column![
             iced::widget::row![
-                iced::widget::text(phase.name.as_str())
-                    .size(22)
-                    .font(crate::style::bold())
-                    .color(crate::style::TEXT),
+                iced::widget::text(common.today)
+                    .size(11)
+                    .font(crate::style::medium())
+                    .color(crate::style::PRIMARY_LIGHT),
                 iced::widget::space().width(iced::Length::Fill),
                 crate::ui::badge(today.date.as_str(), crate::style::PRIMARY_LIGHT),
             ]
             .align_y(iced::Alignment::Center),
+            iced::widget::text(phase.name.as_str())
+                .size(24)
+                .font(crate::style::bold())
+                .color(crate::style::TEXT)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             iced::widget::text(common.days_text(phase.days))
-                .size(14)
+                .size(12)
                 .color(crate::style::MUTED),
         ]
-        .spacing(6),
+        .spacing(8),
     );
 
-    let mut content = iced::widget::column![header].spacing(12);
+    let mut content = iced::widget::column![header].spacing(14);
 
     let Some(plan) = &today.plan
     else
@@ -137,27 +142,23 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         content = content.push(crate::ui::flat_card(
             iced::widget::column![
                 iced::widget::text(text.plan_note)
-                    .size(12)
-                    .color(crate::style::MUTED),
+                    .size(11)
+                    .color(crate::style::SUBTLE),
                 iced::widget::text(plan.note.as_str())
-                    .size(14)
+                    .size(13)
                     .color(crate::style::TEXT),
             ]
             .spacing(4),
         ));
     }
 
-    content = content.push(
-        iced::widget::row![
-            crate::ui::section_title(text.today_plan),
-            iced::widget::space().width(iced::Length::Fill),
-            crate::ui::ghost_button(
-                text.manage_plan,
-                crate::app::Message::OpenPlans(phase.id, phase.name.clone()),
-            ),
-        ]
-        .align_y(iced::Alignment::Center),
-    );
+    content = content.push(crate::ui::section_header_with_action(
+        text.today_plan,
+        crate::ui::ghost_button(
+            text.manage_plan,
+            crate::app::Message::OpenPlans(phase.id, phase.name.clone()),
+        ),
+    ));
 
     let mut groups: Vec<(String, Vec<&crate::model::TodayItem>)> = Vec::new();
     for item in &plan.items
@@ -172,7 +173,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 
     for (part, items) in groups
     {
-        content = content.push(crate::ui::section_title(crate::i18n::part_label(
+        content = content.push(crate::ui::group_label(crate::i18n::part_label(
             app.lang, &part,
         )));
         for item in items
@@ -207,15 +208,18 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             let mut body = iced::widget::column![
                 iced::widget::row![
                     iced::widget::text(item.exercise_name.as_str())
-                        .size(17)
+                        .size(16)
                         .font(crate::style::bold())
-                        .color(crate::style::TEXT),
-                    iced::widget::space().width(iced::Length::Fill),
+                        .color(crate::style::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                        .width(iced::Length::Fill),
                     status,
+                    iced::widget::text("›").size(20).color(crate::style::SUBTLE),
                 ]
+                .spacing(8)
                 .align_y(iced::Alignment::Center),
                 iced::widget::text(plan_line)
-                    .size(13)
+                    .size(12)
                     .color(crate::style::MUTED),
             ]
             .spacing(6);
@@ -237,7 +241,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                                 format!("| {}", record.feeling)
                             }
                         ))
-                        .size(13)
+                        .size(12)
                         .color(crate::style::TEXT),
                     );
                     if !record.strategy.trim().is_empty()
@@ -247,7 +251,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                                 "{}: {}",
                                 text.strategy_hint, record.strategy
                             ))
-                            .size(13)
+                            .size(12)
                             .color(crate::style::WARN),
                         );
                     }
@@ -256,25 +260,25 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 {
                     body = body.push(
                         iced::widget::text(text.no_last)
-                            .size(12)
-                            .color(crate::style::MUTED),
+                            .size(11)
+                            .color(crate::style::SUBTLE),
                     );
                 },
             }
             content = content.push(
                 iced::widget::button(body)
                     .width(iced::Length::Fill)
-                    .padding(14)
+                    .padding(15)
                     .style(crate::style::list_button)
                     .on_press(crate::app::Message::OpenRecord(plan.id, item.id)),
             );
         }
     }
 
-    content = content.push(
+    content = content.push(crate::ui::centered(
         iced::widget::text(text.tap_to_log)
-            .size(12)
-            .color(crate::style::MUTED),
-    );
+            .size(11)
+            .color(crate::style::SUBTLE),
+    ));
     content.into()
 }

@@ -105,7 +105,8 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.phase_form.saving = false;
                 app.today.data = None;
-                app.route = crate::app::Nav::Phases;
+                app.route = crate::app::Nav::Home(crate::app::Tab::Training);
+                app.tab = crate::app::Tab::Training;
                 app.toast = Some(crate::copy::common(app.lang).saved.to_string());
                 crate::pages::phases::update(app, crate::pages::phases::Message::Refresh)
             },
@@ -154,7 +155,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             false,
         ),
     ]
-    .spacing(12);
+    .spacing(14);
     if let Some(error) = &state.error
     {
         content = content.push(
@@ -191,7 +192,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         {
             text.create_title
         },
-        crate::app::Nav::Phases,
+        crate::app::Nav::Home(crate::app::Tab::Training),
         content.into(),
     )
 }

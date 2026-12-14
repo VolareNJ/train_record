@@ -10,6 +10,7 @@ pub struct Text
     pub no_records: &'static str,
     pub year: &'static str,
     pub by_exercise: &'static str,
+    pub filter: &'static str,
     pub all_parts: &'static str,
     pub no_exercises: &'static str,
 }
@@ -28,6 +29,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_records: "这天没有记录",
             year: "年份",
             by_exercise: "按动作查看",
+            filter: "部位筛选",
             all_parts: "全部",
             no_exercises: "还没有动作",
         },
@@ -41,6 +43,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_records: "No records on this day",
             year: "Year",
             by_exercise: "By exercise",
+            filter: "Body part",
             all_parts: "All",
             no_exercises: "No exercises yet",
         },

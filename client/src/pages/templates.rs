@@ -173,12 +173,12 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::template::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     content = content.push(
         iced::widget::text(app.templates.phase_name.as_str())
-            .size(18)
-            .font(crate::style::bold())
-            .color(crate::style::TEXT),
+            .size(12)
+            .font(crate::style::medium())
+            .color(crate::style::PRIMARY_LIGHT),
     );
     content = content.push(crate::ui::primary_button(
         text.new_template,
@@ -249,8 +249,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     names
                 }
             )
-            .size(13)
-            .color(crate::style::MUTED),
+            .size(12)
+            .color(crate::style::MUTED)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
             crate::ui::action_row([
                 crate::ui::secondary_button(
                     text.use_template,
@@ -266,7 +267,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 ),
             ]),
         ]
-        .spacing(8);
+        .spacing(10);
         if app.templates.confirm_delete == Some(template.id)
         {
             card = card.push(
@@ -290,5 +291,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
         content = content.push(crate::ui::card(card));
     }
-    crate::ui::detail_page(app, text.title, crate::app::Nav::Phases, content.into())
+    crate::ui::detail_page(
+        app,
+        text.title,
+        crate::app::Nav::Home(crate::app::Tab::Training),
+        content.into(),
+    )
 }

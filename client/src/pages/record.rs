@@ -463,29 +463,47 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::record::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.record;
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
 
     let rest = format!("{} {}", common.rest, common.number_text(state.plan_rest));
+    let body_weight = app.user.as_ref().and_then(|user| user.body_weight);
+    let observed_plan = state
+        .plan_weight
+        .map(|weight| {
+            crate::weight::observed_label(
+                &state.mode,
+                weight,
+                state.bar_weight.trim().parse::<f64>().unwrap_or(20.0),
+                body_weight,
+                &state.unit,
+            )
+        })
+        .unwrap_or_else(|| common.not_set.to_string());
     let plan_line = format!(
-        "{}  {}  {}  {}",
+        "{}  {}  {}",
         common.sets_reps(state.plan_sets, state.plan_reps),
-        common.weight_text(state.plan_weight),
-        rest,
-        state.body_part
+        observed_plan,
+        rest
     );
     content = content.push(crate::ui::card(
         iced::widget::column![
-            iced::widget::text(text.plan_values)
-                .size(13)
-                .color(crate::style::MUTED),
+            iced::widget::row![
+                iced::widget::text(text.plan_values)
+                    .size(11)
+                    .color(crate::style::SUBTLE)
+                    .width(iced::Length::Fill),
+                crate::ui::badge(state.body_part.as_str(), crate::style::PRIMARY_LIGHT),
+            ]
+            .align_y(iced::Alignment::Center),
             iced::widget::text(plan_line)
                 .size(15)
+                .font(crate::style::medium())
                 .color(crate::style::TEXT),
             iced::widget::text(state.plan_key_points.as_deref().unwrap_or(common.not_set))
-                .size(13)
+                .size(12)
                 .color(crate::style::MUTED),
         ]
-        .spacing(6),
+        .spacing(7),
     ));
 
     if !state.plan_note.trim().is_empty()
@@ -494,23 +512,35 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .as_deref()
             .is_some_and(|note| !note.trim().is_empty())
     {
-        content = content.push(crate::ui::flat_card(
-            iced::widget::column![
-                iced::widget::text(text.plan_note)
-                    .size(12)
-                    .color(crate::style::MUTED),
-                iced::widget::text(state.plan_note.as_str())
-                    .size(13)
-                    .color(crate::style::TEXT),
-                iced::widget::text(text.item_note)
-                    .size(12)
-                    .color(crate::style::MUTED),
-                iced::widget::text(state.item_note.as_deref().unwrap_or(common.not_set))
-                    .size(13)
-                    .color(crate::style::TEXT),
-            ]
-            .spacing(4),
-        ));
+        let mut notes = iced::widget::column![].spacing(6);
+        if !state.plan_note.trim().is_empty()
+        {
+            notes = notes
+                .push(
+                    iced::widget::text(text.plan_note)
+                        .size(11)
+                        .color(crate::style::SUBTLE),
+                )
+                .push(
+                    iced::widget::text(state.plan_note.as_str())
+                        .size(12)
+                        .color(crate::style::TEXT),
+                );
+        }
+        if let Some(note) = state
+            .item_note
+            .as_deref()
+            .filter(|note| !note.trim().is_empty())
+        {
+            notes = notes
+                .push(
+                    iced::widget::text(text.item_note)
+                        .size(11)
+                        .color(crate::style::SUBTLE),
+                )
+                .push(iced::widget::text(note).size(12).color(crate::style::TEXT));
+        }
+        content = content.push(crate::ui::flat_card(notes));
     }
 
     if let Some(chart) = &state.chart
@@ -530,16 +560,17 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         content = content.push(crate::ui::flat_card(
             iced::widget::column![
                 iced::widget::text(text.last_values)
-                    .size(13)
-                    .color(crate::style::MUTED),
+                    .size(11)
+                    .color(crate::style::SUBTLE),
                 iced::widget::text(common.volume(last.sets, last.reps, last.weight))
-                    .size(15)
+                    .size(14)
+                    .font(crate::style::medium())
                     .color(crate::style::TEXT),
                 iced::widget::text(common.or_not_set(&last.feeling))
-                    .size(13)
+                    .size(12)
                     .color(crate::style::MUTED),
                 iced::widget::text(common.or_not_set(&last.strategy))
-                    .size(13)
+                    .size(12)
                     .color(crate::style::WARN),
             ]
             .spacing(5),
@@ -555,33 +586,35 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             |value| crate::app::Message::Record(Message::Weight(value)),
             false,
         ),
-        iced::widget::row![
-            crate::ui::text_field(
-                common.sets,
-                "3",
-                &state.sets,
-                |value| crate::app::Message::Record(Message::Sets(value)),
-                false,
-            )
-            .width(iced::Length::Fill),
-            crate::ui::text_field(
-                common.reps,
-                "8",
-                &state.reps,
-                |value| crate::app::Message::Record(Message::Reps(value)),
-                false,
-            )
-            .width(iced::Length::Fill),
-            crate::ui::text_field(
-                common.rest,
-                "90",
-                &state.rest,
-                |value| crate::app::Message::Record(Message::Rest(value)),
-                false,
-            )
-            .width(iced::Length::Fill),
-        ]
-        .spacing(10),
+        crate::ui::field_row(
+            app,
+            vec![
+                crate::ui::text_field(
+                    common.sets,
+                    "3",
+                    &state.sets,
+                    |value| crate::app::Message::Record(Message::Sets(value)),
+                    false,
+                )
+                .into(),
+                crate::ui::text_field(
+                    common.reps,
+                    "8",
+                    &state.reps,
+                    |value| crate::app::Message::Record(Message::Reps(value)),
+                    false,
+                )
+                .into(),
+                crate::ui::text_field(
+                    common.rest,
+                    "90",
+                    &state.rest,
+                    |value| crate::app::Message::Record(Message::Rest(value)),
+                    false,
+                )
+                .into(),
+            ]
+        ),
         crate::ui::text_field(
             common.feeling,
             text.feeling_hint,
@@ -610,27 +643,32 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             crate::app::Message::Record(Message::SyncDefaults(value))
         },),
     ]
-    .spacing(10);
+    .spacing(12);
     content = content.push(crate::ui::card(form));
 
     let total = state.total(app.user.as_ref().and_then(|user| user.body_weight));
     let total_text = total
         .map(|value| format!("{value:.1} {}", common.kg))
         .unwrap_or_else(|| common.not_set.to_string());
+    let mode_pick = crate::ui::pick_field(
+        text.mode,
+        mode_options(&text),
+        Some(mode_label(&text, &state.mode)),
+        move |label| crate::app::Message::Record(Message::Mode(mode_from_label(&text, &label))),
+    );
+    let unit_pick = crate::ui::pick_field(
+        text.unit,
+        vec!["kg".to_string(), "lb".to_string()],
+        Some(state.unit.clone()),
+        |value| crate::app::Message::Record(Message::Unit(value)),
+    );
     let mut converter = iced::widget::column![
         crate::ui::section_title(text.converter),
-        crate::ui::pick_field(
-            text.mode,
-            mode_options(&text),
-            Some(mode_label(&text, &state.mode)),
-            move |label| crate::app::Message::Record(Message::Mode(mode_from_label(&text, &label))),
-        ),
-        crate::ui::pick_field(
-            text.unit,
-            vec!["kg".to_string(), "lb".to_string()],
-            Some(state.unit.clone()),
-            |value| crate::app::Message::Record(Message::Unit(value)),
-        ),
+        iced::widget::row![
+            iced::widget::container(mode_pick).width(iced::Length::Fill),
+            iced::widget::container(unit_pick).width(iced::Length::Fill),
+        ]
+        .spacing(10),
         crate::ui::text_field(
             text.raw_value,
             "0.0",
@@ -665,25 +703,38 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         ));
     }
     converter = converter
-        .push(crate::ui::centered(
-            iced::widget::text(format!("{}: {}", text.total, total_text))
-                .size(18)
-                .font(crate::style::bold())
-                .color(crate::style::PRIMARY_LIGHT),
+        .push(crate::ui::inset_card(
+            iced::widget::column![
+                iced::widget::text(text.total)
+                    .size(11)
+                    .color(crate::style::SUBTLE),
+                iced::widget::text(total_text)
+                    .size(18)
+                    .font(crate::style::bold())
+                    .color(crate::style::PRIMARY_LIGHT),
+            ]
+            .align_x(iced::Alignment::Center)
+            .spacing(2)
+            .width(iced::Length::Fill),
         ))
-        .push(crate::ui::centered(crate::ui::secondary_button(
+        .push(crate::ui::wide_secondary_button(
             text.fill_weight,
             crate::app::Message::Record(Message::FillWeight),
-        )));
+        ));
     content = content.push(crate::ui::card(converter));
 
     if let Some(error) = &state.error
     {
-        content = content.push(crate::ui::flat_card(
-            iced::widget::text(error.as_str())
-                .size(13)
-                .color(crate::style::DANGER),
-        ));
+        content = content.push(
+            iced::widget::container(
+                iced::widget::text(error.as_str())
+                    .size(12)
+                    .color(crate::style::DANGER),
+            )
+            .width(iced::Length::Fill)
+            .padding(12)
+            .style(crate::style::inset_card),
+        );
     }
 
     content = content.push(crate::ui::primary_button_enabled(
@@ -704,10 +755,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             Some(crate::app::Message::Record(Message::Save))
         },
     ));
-    content = content.push(crate::ui::centered(crate::ui::secondary_button(
+    content = content.push(crate::ui::wide_secondary_button(
         text.trend,
         crate::app::Message::OpenStats(state.exercise_id, state.exercise_name.clone()),
-    )));
+    ));
 
     if state.last.is_some()
     {

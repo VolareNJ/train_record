@@ -99,6 +99,7 @@ pub struct State
     pub note: String,
     pub items: Vec<Item>,
     pub exercises: Vec<crate::model::Exercise>,
+    pub filter: Option<String>,
     pub saving: bool,
     pub error: Option<String>,
 }
@@ -120,6 +121,7 @@ impl State
             note: String::new(),
             items: Vec::new(),
             exercises: exercises.to_vec(),
+            filter: None,
             saving: false,
             error: None,
         }
@@ -151,6 +153,7 @@ impl State
             note: String::new(),
             items,
             exercises: exercises.to_vec(),
+            filter: None,
             saving: false,
             error: None,
         }
@@ -181,6 +184,7 @@ impl State
             note: plan.note.clone(),
             items,
             exercises: exercises.to_vec(),
+            filter: None,
             saving: false,
             error: None,
         }
@@ -191,7 +195,9 @@ impl State
 pub enum Message
 {
     Date(String),
+    DateShortcut(i64),
     Note(String),
+    Filter(String),
     Pick(String),
     ItemSets(usize, String),
     ItemReps(usize, String),
@@ -216,9 +222,29 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.plan_form.date = value;
             iced::Task::none()
         },
+        Message::DateShortcut(delta) =>
+        {
+            if let Some(date) = crate::platform::add_days(&crate::platform::today(), delta)
+            {
+                app.plan_form.date = date;
+            }
+            iced::Task::none()
+        },
         Message::Note(value) =>
         {
             app.plan_form.note = value;
+            iced::Task::none()
+        },
+        Message::Filter(value) =>
+        {
+            app.plan_form.filter = if value == crate::copy::plan::text(app.lang).all_parts
+            {
+                None
+            }
+            else
+            {
+                Some(crate::i18n::part_code(app.lang, &value))
+            };
             iced::Task::none()
         },
         Message::Pick(label) =>
@@ -451,15 +477,44 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::plan::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.plan_form;
+    let mut parts = state
+        .exercises
+        .iter()
+        .map(|exercise| exercise.body_part.clone())
+        .collect::<Vec<_>>();
+    parts.sort_by_key(|part| crate::weight::part_rank(part));
+    parts.dedup();
+    let mut filter_options = vec![text.all_parts.to_string()];
+    filter_options.extend(
+        parts
+            .iter()
+            .map(|part| crate::i18n::part_label(app.lang, part)),
+    );
+    let filter_selected = state
+        .filter
+        .as_deref()
+        .map(|part| crate::i18n::part_label(app.lang, part))
+        .unwrap_or_else(|| text.all_parts.to_string());
     let options: Vec<String> = state
         .exercises
         .iter()
+        .filter(|exercise| {
+            state
+                .filter
+                .as_deref()
+                .is_none_or(|part| part == exercise.body_part)
+                && !state
+                    .items
+                    .iter()
+                    .any(|item| item.exercise_id == exercise.id)
+        })
         .map(|exercise| exercise.name.clone())
         .collect();
     let mut content = iced::widget::column![
         iced::widget::text(state.phase_name.as_str())
-            .size(13)
-            .color(crate::style::MUTED),
+            .size(12)
+            .font(crate::style::medium())
+            .color(crate::style::PRIMARY_LIGHT),
         crate::ui::text_field(
             common.date,
             "2026-10-29",
@@ -467,12 +522,33 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             |value| crate::app::Message::PlanForm(Message::Date(value)),
             false,
         ),
+        iced::widget::row![
+            crate::ui::ghost_button(
+                text.today_date,
+                crate::app::Message::PlanForm(Message::DateShortcut(0)),
+            ),
+            crate::ui::ghost_button(
+                text.tomorrow_date,
+                crate::app::Message::PlanForm(Message::DateShortcut(1)),
+            ),
+            crate::ui::ghost_button(
+                text.yesterday_date,
+                crate::app::Message::PlanForm(Message::DateShortcut(-1)),
+            ),
+        ]
+        .spacing(6),
         crate::ui::text_field(
             text.plan_note,
             "",
             &state.note,
             |value| crate::app::Message::PlanForm(Message::Note(value)),
             false,
+        ),
+        crate::ui::pick_field(
+            text.filter,
+            filter_options,
+            Some(filter_selected),
+            |value| crate::app::Message::PlanForm(Message::Filter(value)),
         ),
         crate::ui::pick_field(text.add_exercise, options, None, |label| {
             crate::app::Message::PlanForm(Message::Pick(label))

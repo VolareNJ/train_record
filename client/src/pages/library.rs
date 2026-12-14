@@ -133,7 +133,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::library::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     content = content.push(crate::ui::primary_button(
         text.new_exercise,
         crate::app::Message::Library(Message::New),
@@ -197,44 +197,60 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .as_deref()
             .unwrap_or(common.not_set);
         let part = crate::i18n::part_label(app.lang, &exercise.body_part);
+        let days_text = exercise
+            .last_record_date
+            .as_deref()
+            .and_then(crate::platform::days_since)
+            .map(|days| common.days_ago(days))
+            .unwrap_or_else(|| text.days_since.to_string());
+        let mode_text = format!(
+            "{} {}kg",
+            crate::i18n::mode_label(app.lang, &exercise.default_mode),
+            exercise.bar_weight
+        );
+        let defaults_text = format!("{}*{}", exercise.default_sets, exercise.default_reps);
         let mut card = iced::widget::column![
             iced::widget::row![
                 iced::widget::text(exercise.name.as_str())
-                    .size(17)
+                    .size(16)
                     .font(crate::style::bold())
-                    .color(crate::style::TEXT),
-                iced::widget::space().width(iced::Length::Fill),
+                    .color(crate::style::TEXT)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                    .width(iced::Length::Fill),
                 crate::ui::badge(part, crate::style::PRIMARY_LIGHT),
             ]
+            .spacing(8)
             .align_y(iced::Alignment::Center),
-            crate::ui::stat_line(text.best, best),
-            crate::ui::stat_line(text.last, last),
-            crate::ui::stat_line(
-                text.default_mode,
-                format!(
-                    "{}  {}kg  {}",
-                    crate::i18n::mode_label(app.lang, &exercise.default_mode),
-                    exercise.bar_weight,
-                    exercise.default_unit
-                ),
-            ),
-            crate::ui::stat_line(
-                text.defaults,
-                format!("{}*{}", exercise.default_sets, exercise.default_reps),
-            ),
-            if let Some(date) = exercise.last_record_date.as_deref()
-            {
-                crate::ui::stat_line(
-                    text.days_since,
-                    crate::platform::days_since(date)
-                        .map(|days| common.days_ago(days))
-                        .unwrap_or_else(|| common.not_set.to_string()),
-                )
-            }
-            else
-            {
-                crate::ui::stat_line(text.days_since, common.not_set)
-            },
+            iced::widget::row![
+                iced::widget::column![
+                    iced::widget::text(text.best)
+                        .size(11)
+                        .color(crate::style::SUBTLE),
+                    iced::widget::text(best)
+                        .size(20)
+                        .font(crate::style::bold())
+                        .color(crate::style::PRIMARY_LIGHT),
+                ]
+                .spacing(2),
+                iced::widget::space().width(iced::Length::Fill),
+                iced::widget::column![
+                    iced::widget::text(text.last)
+                        .size(11)
+                        .color(crate::style::SUBTLE),
+                    iced::widget::text(last).size(12).color(crate::style::TEXT),
+                    iced::widget::text(days_text)
+                        .size(11)
+                        .color(crate::style::MUTED),
+                ]
+                .spacing(2)
+                .align_x(iced::Alignment::End),
+            ]
+            .align_y(iced::Alignment::End),
+            iced::widget::row![
+                crate::ui::badge(mode_text, crate::style::MUTED),
+                crate::ui::badge(defaults_text, crate::style::PRIMARY_LIGHT),
+            ]
+            .spacing(6),
             crate::ui::action_row([
                 crate::ui::secondary_button(
                     text.stats,
@@ -250,7 +266,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 ),
             ]),
         ]
-        .spacing(8);
+        .spacing(10);
         if app.library.confirm_delete == Some(exercise.id)
         {
             card = card.push(

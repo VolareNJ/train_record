@@ -96,25 +96,52 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::login::text(app.lang);
     let common = crate::copy::common(app.lang);
+    let compact = app.is_compact();
     let content = if app.login.checking
     {
-        iced::widget::column![
-            iced::widget::text(common.loading)
-                .size(16)
-                .color(crate::style::MUTED),
-        ]
+        iced::widget::column![crate::ui::loading(common.loading)]
     }
     else
     {
+        let brand = iced::widget::container(
+            iced::widget::text("TR")
+                .size(15)
+                .font(crate::style::bold())
+                .color(crate::style::PRIMARY_LIGHT),
+        )
+        .width(46)
+        .height(46)
+        .align_x(iced::Alignment::Center)
+        .align_y(iced::Alignment::Center)
+        .style(|_| iced::widget::container::Style {
+            background: Some(iced::Background::Color(iced::Color::from_rgba(
+                crate::style::PRIMARY.r,
+                crate::style::PRIMARY.g,
+                crate::style::PRIMARY.b,
+                0.14,
+            ))),
+            border: iced::Border {
+                color: iced::Color::from_rgba(
+                    crate::style::PRIMARY.r,
+                    crate::style::PRIMARY.g,
+                    crate::style::PRIMARY.b,
+                    0.35,
+                ),
+                width: 1.0,
+                radius: 14.0.into(),
+            },
+            ..iced::widget::container::Style::default()
+        });
         let mut form = iced::widget::column![
+            brand,
             iced::widget::text(text.title)
-                .size(28)
+                .size(25)
                 .font(crate::style::bold())
                 .color(crate::style::TEXT),
             iced::widget::text(text.subtitle)
-                .size(14)
+                .size(13)
                 .color(crate::style::MUTED),
-            crate::ui::gap(18.0),
+            crate::ui::gap(12.0),
             crate::ui::text_field(
                 text.username,
                 text.username,
@@ -129,7 +156,23 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 |value| crate::app::Message::Login(Message::Password(value)),
                 true,
             ),
-            crate::ui::primary_button_enabled(
+        ]
+        .spacing(10);
+        if let Some(error) = &app.login.error
+        {
+            form = form.push(
+                iced::widget::container(
+                    iced::widget::text(error.as_str())
+                        .size(12)
+                        .color(crate::style::DANGER),
+                )
+                .width(iced::Length::Fill)
+                .padding([9, 12])
+                .style(crate::style::inset_card),
+            );
+        }
+        form = form
+            .push(crate::ui::primary_button_enabled(
                 if app.login.loading
                 {
                     text.signing_in
@@ -146,53 +189,63 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 {
                     Some(crate::app::Message::Login(Message::Submit))
                 },
-            ),
-            iced::widget::text(text.remember)
-                .size(12)
-                .color(crate::style::MUTED),
-        ]
-        .spacing(12);
-        if let Some(error) = &app.login.error
-        {
-            form = form.push(
-                iced::widget::text(error.as_str())
-                    .size(13)
-                    .color(crate::style::DANGER),
-            );
-        }
-        form = form.push(
-            iced::widget::text(format!("{}: {}", common.server, app.api.base_url()))
-                .size(11)
-                .color(crate::style::MUTED),
-        );
+            ))
+            .push(
+                iced::widget::text(text.remember)
+                    .size(11)
+                    .color(crate::style::SUBTLE),
+            )
+            .push(crate::ui::inset_card(
+                iced::widget::text(format!("{}: {}", common.server, app.api.base_url()))
+                    .size(11)
+                    .color(crate::style::MUTED),
+            ));
         form
     };
 
     let card = iced::widget::container(content)
         .width(iced::Length::Fill)
         .max_width(420.0)
-        .padding(20)
+        .padding(if compact { 18 } else { 24 })
         .style(crate::style::card);
 
     let page = iced::widget::column![
         iced::widget::row![
+            iced::widget::text("Train Record")
+                .size(12)
+                .font(crate::style::medium())
+                .color(crate::style::SUBTLE),
             iced::widget::space().width(iced::Length::Fill),
-            iced::widget::button(iced::widget::text(common.language).size(13))
-                .padding([6, 10])
-                .style(crate::style::ghost_button)
-                .on_press(crate::app::Message::ToggleLang),
-        ],
+            iced::widget::button(
+                iced::widget::text(common.lang_switch)
+                    .size(11)
+                    .font(crate::style::medium())
+                    .color(crate::style::MUTED),
+            )
+            .padding([6, 10])
+            .style(crate::style::pill_button)
+            .on_press(crate::app::Message::ToggleLang),
+        ]
+        .width(iced::Length::Fill)
+        .align_y(iced::Alignment::Center),
         iced::widget::space().height(iced::Length::Fill),
         card,
         iced::widget::space().height(iced::Length::Fill),
-        iced::widget::text(text.hint)
-            .size(12)
-            .color(crate::style::MUTED),
+        crate::ui::centered(
+            iced::widget::text(text.hint)
+                .size(11)
+                .color(crate::style::SUBTLE),
+        ),
     ]
     .spacing(14)
-    .padding(24)
+    .padding(iced::Padding {
+        top: 14.0,
+        right: if compact { 16.0 } else { 28.0 },
+        bottom: 18.0,
+        left: if compact { 16.0 } else { 28.0 },
+    })
     .width(iced::Length::Fill)
-    .max_width(440.0);
+    .max_width(460.0);
 
     iced::widget::container(
         iced::widget::scrollable(
@@ -202,7 +255,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 .center_x(iced::Length::Fill)
                 .center_y(iced::Length::Fill),
         )
-        .height(iced::Length::Fill),
+        .height(iced::Length::Fill)
+        .style(crate::style::scrollable),
     )
     .width(iced::Length::Fill)
     .height(iced::Length::Fill)

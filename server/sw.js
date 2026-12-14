@@ -11,7 +11,7 @@
 //   2. 光有 fetch 缓存不够——首次注册的页面还没被 SW 控制，
 //      导航请求从未经过 SW 就进不了缓存；必须 install 时 addAll 预缓存
 // 数据请求（/admin/backup 等）不缓存——只缓存 GET 静态资源 + 关键页面。
-const CACHE = 'train-record-v9';
+const CACHE = 'train-record-v11';
 const PRECACHE = [
     '/',
     '/today',

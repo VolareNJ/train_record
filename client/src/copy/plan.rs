@@ -20,6 +20,11 @@ pub struct Text
     pub no_templates: &'static str,
     pub move_up: &'static str,
     pub move_down: &'static str,
+    pub filter: &'static str,
+    pub all_parts: &'static str,
+    pub today_date: &'static str,
+    pub tomorrow_date: &'static str,
+    pub yesterday_date: &'static str,
 }
 
 pub fn text(lang: crate::i18n::Lang) -> Text
@@ -46,6 +51,11 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_templates: "本阶段还没有模板",
             move_up: "上移",
             move_down: "下移",
+            filter: "部位筛选",
+            all_parts: "全部",
+            today_date: "今天",
+            tomorrow_date: "明天",
+            yesterday_date: "昨天",
         },
         crate::i18n::Lang::En => Text {
             title: "Plans",
@@ -67,6 +77,11 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_templates: "No templates in this phase",
             move_up: "Up",
             move_down: "Down",
+            filter: "Body part",
+            all_parts: "All",
+            today_date: "Today",
+            tomorrow_date: "Tomorrow",
+            yesterday_date: "Yesterday",
         },
     }
 }

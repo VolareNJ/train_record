@@ -41,9 +41,11 @@ pub struct Common
     pub logged: &'static str,
     pub plan: &'static str,
     pub today: &'static str,
+    pub training: &'static str,
     pub history: &'static str,
     pub library: &'static str,
     pub settings: &'static str,
+    pub lang_switch: &'static str,
     pub server: &'static str,
     pub admin: &'static str,
     pub open: &'static str,
@@ -87,9 +89,11 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             logged: "已记录",
             plan: "计划",
             today: "今日",
+            training: "训练",
             history: "历史",
             library: "动作",
             settings: "我的",
+            lang_switch: "中 / EN",
             server: "服务器",
             admin: "管理员",
             open: "打开",
@@ -128,9 +132,11 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             logged: "Logged",
             plan: "Plan",
             today: "Today",
+            training: "Train",
             history: "History",
             library: "Exercises",
             settings: "Me",
+            lang_switch: "中 / EN",
             server: "Server",
             admin: "Admin",
             open: "Open",
@@ -161,15 +167,6 @@ impl Common
             (Some(sets), None) => format!("{sets}*{}", self.not_set),
             (None, Some(reps)) => format!("{}*{reps}", self.not_set),
             (None, None) => self.not_set.to_string(),
-        }
-    }
-
-    pub fn weight_text(&self, weight: Option<f64>) -> String
-    {
-        match weight
-        {
-            Some(weight) => format!("{weight:.1} {}", self.kg),
-            None => self.not_set.to_string(),
         }
     }
 

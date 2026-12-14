@@ -73,7 +73,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::stats::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     let title = app
         .stats
         .data
@@ -113,75 +113,86 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     };
 
     let metric = |label: &'static str, value: f64, color: iced::Color| {
-        iced::widget::column![
-            iced::widget::text(label)
-                .size(12)
-                .color(crate::style::MUTED),
-            iced::widget::text(format!("{value:.1} {}", common.kg))
-                .size(20)
-                .font(crate::style::bold())
-                .color(color),
-        ]
-        .spacing(3)
-        .width(iced::Length::FillPortion(1))
+        crate::ui::metric_tile(label, format!("{value:.1} {}", common.kg), color)
     };
-    content = content.push(crate::ui::card(
+    let metrics: crate::ui::El<'_> = if app.window_size.width < 430.0
+    {
         iced::widget::column![
+            metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
             iced::widget::row![
-                metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
                 metric(text.best_2rm, data.best_2rm, crate::style::SUCCESS),
                 metric(text.best_3rm, data.best_3rm, crate::style::WARN),
             ]
-            .spacing(10),
+            .spacing(8),
+        ]
+        .spacing(8)
+        .into()
+    }
+    else
+    {
+        iced::widget::row![
+            metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
+            metric(text.best_2rm, data.best_2rm, crate::style::SUCCESS),
+            metric(text.best_3rm, data.best_3rm, crate::style::WARN),
+        ]
+        .spacing(8)
+        .into()
+    };
+    content = content.push(crate::ui::card(
+        iced::widget::column![
+            metrics,
             iced::widget::row![
                 crate::ui::badge(
                     crate::i18n::part_label(app.lang, &data.exercise.body_part),
                     crate::style::PRIMARY_LIGHT,
                 ),
-                iced::widget::text(format!("{} {}", data.records.len(), text.record_count))
-                    .size(12)
-                    .color(crate::style::MUTED),
+                crate::ui::badge(
+                    format!("{} {}", data.records.len(), text.record_count),
+                    crate::style::MUTED,
+                ),
+                iced::widget::text(format!(
+                    "{} {}kg {}*{} {}",
+                    crate::i18n::mode_label(app.lang, &data.exercise.default_mode),
+                    data.exercise.bar_weight,
+                    data.exercise.default_sets,
+                    data.exercise.default_reps,
+                    data.exercise.default_unit
+                ))
+                .size(11)
+                .color(crate::style::MUTED),
             ]
-            .spacing(8)
+            .spacing(6)
             .align_y(iced::Alignment::Center),
-            iced::widget::text(format!(
-                "{}  {}kg  {}*{}  {}",
-                crate::i18n::mode_label(app.lang, &data.exercise.default_mode),
-                data.exercise.bar_weight,
-                data.exercise.default_sets,
-                data.exercise.default_reps,
-                data.exercise.default_unit
-            ))
-            .size(12)
-            .color(crate::style::MUTED),
         ]
         .spacing(10),
     ));
 
-    content = content.push(crate::ui::section_title(text.trend));
     if data.records.is_empty()
     {
-        content = content.push(crate::ui::muted(text.no_records));
+        content = content.push(crate::ui::section_title(text.trend));
+        content = content.push(crate::ui::empty_card(text.no_records, "", None));
     }
     else
     {
-        content = content.push(crate::ui::flat_card(
+        content = content.push(crate::ui::section_header_with_action(
+            text.trend,
+            iced::widget::text(text.chart_hint)
+                .size(11)
+                .color(crate::style::SUBTLE),
+        ));
+        content = content.push(crate::ui::card(
             iced::widget::column![
                 iced::widget::canvas::Canvas::new(TrendChart {
                     records: &data.records
                 })
                 .width(iced::Length::Fill)
-                .height(180),
+                .height(190),
                 iced::widget::row![
                     legend(text.weight_line, crate::style::MUTED),
                     legend(text.one_rm_line, crate::style::PRIMARY_LIGHT),
                     legend(text.two_rm_line, crate::style::SUCCESS),
-                    iced::widget::space().width(iced::Length::Fill),
-                    iced::widget::text(text.chart_hint)
-                        .size(11)
-                        .color(crate::style::MUTED),
                 ]
-                .spacing(12)
+                .spacing(14)
                 .align_y(iced::Alignment::Center),
             ]
             .spacing(10),
@@ -237,17 +248,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .size(12)
             .color(crate::style::MUTED),
             iced::widget::row![
-                iced::widget::text(format!("1RM {:.1}", record.one_rm))
-                    .size(12)
-                    .color(crate::style::PRIMARY_LIGHT),
-                iced::widget::text(format!("2RM {:.1}", record.two_rm))
-                    .size(12)
-                    .color(crate::style::SUCCESS),
-                iced::widget::text(format!("3RM {:.1}", record.three_rm))
-                    .size(12)
-                    .color(crate::style::WARN),
+                crate::ui::badge(
+                    format!("1RM {:.1}", record.one_rm),
+                    crate::style::PRIMARY_LIGHT
+                ),
+                crate::ui::badge(format!("2RM {:.1}", record.two_rm), crate::style::SUCCESS),
+                crate::ui::badge(format!("3RM {:.1}", record.three_rm), crate::style::WARN),
             ]
-            .spacing(12),
+            .spacing(6),
         ]
         .spacing(5);
         if !record.feeling.trim().is_empty()
@@ -348,6 +356,24 @@ impl iced::widget::canvas::Program<crate::app::Message> for TrendChart<'_>
             .flat_map(|record| [record.weight, record.one_rm, record.two_rm])
             .fold(0.0_f64, f64::max)
             .max(1.0);
+        for fraction in [0.0_f32, 0.25, 0.5, 0.75, 1.0]
+        {
+            let y = pad + height * fraction;
+            let mut builder = iced::widget::canvas::path::Builder::new();
+            builder.move_to(iced::Point::new(pad, y));
+            builder.line_to(iced::Point::new(pad + width, y));
+            frame.stroke(
+                &builder.build(),
+                iced::widget::canvas::Stroke::default()
+                    .with_color(iced::Color::from_rgba(
+                        crate::style::BORDER.r,
+                        crate::style::BORDER.g,
+                        crate::style::BORDER.b,
+                        0.45,
+                    ))
+                    .with_width(1.0),
+            );
+        }
         let path = |get: fn(&crate::model::ExerciseRecord) -> f64| {
             let mut builder = iced::widget::canvas::path::Builder::new();
             let count = records.len();

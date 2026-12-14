@@ -35,6 +35,7 @@ fn window_settings() -> iced::window::Settings
 fn run() -> iced::Result
 {
     iced::application(app::boot, app::update, app::view)
+        .subscription(app::subscription)
         .title("训练记录")
         .theme(iced::Theme::Dark)
         .default_font(style::regular())

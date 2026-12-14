@@ -137,11 +137,11 @@ fn archive(app: &mut crate::app::App, id: i64, archived: bool) -> iced::Task<cra
     )
 }
 
-pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
+pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::phase::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     content = content.push(crate::ui::primary_button(
         text.new_phase,
         crate::app::Message::Phases(Message::New),
@@ -216,10 +216,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             let mut card = iced::widget::column![
                 iced::widget::row![
                     iced::widget::text(phase.name.as_str())
-                        .size(18)
+                        .size(17)
                         .font(crate::style::bold())
-                        .color(crate::style::TEXT),
-                    iced::widget::space().width(iced::Length::Fill),
+                        .color(crate::style::TEXT)
+                        .width(iced::Length::Fill),
                     crate::ui::badge(
                         if phase.archived
                         {
@@ -241,14 +241,19 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 ]
                 .align_y(iced::Alignment::Center),
                 iced::widget::text(common.days_text(phase.days))
-                    .size(13)
+                    .size(12)
                     .color(crate::style::MUTED),
-                iced::widget::text(common.or_not_set(&phase.note))
-                    .size(13)
-                    .color(crate::style::TEXT),
-                crate::ui::action_row(actions),
             ]
-            .spacing(8);
+            .spacing(6);
+            if !phase.note.trim().is_empty()
+            {
+                card = card.push(crate::ui::inset_card(
+                    iced::widget::text(phase.note.as_str())
+                        .size(12)
+                        .color(crate::style::TEXT),
+                ));
+            }
+            card = card.push(crate::ui::action_row(actions)).spacing(10);
 
             if app.phases.confirm_archive == Some(phase.id)
             {
@@ -289,10 +294,5 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
     }
 
-    crate::ui::detail_page(
-        app,
-        text.title,
-        crate::app::Nav::Home(crate::app::Tab::Settings),
-        content.into(),
-    )
+    content.into()
 }

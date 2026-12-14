@@ -4,9 +4,9 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content"
     />
-    <meta name="theme-color" content="#0e1117" />
+    <meta name="theme-color" content="#0a0e15" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <title>训练记录</title>
@@ -16,16 +16,23 @@
     <link rel="apple-touch-icon" href="/static/icon-192.png" />
     <link data-trunk rel="rust" />
     <style>
-      html,
-      body {
+      html {
         height: 100%;
         margin: 0;
         padding: 0;
         overflow: hidden;
-        background: #0e1117;
+        background: #0a0e15;
         overscroll-behavior: none;
       }
       body {
+        height: 100%;
+        margin: 0;
+        padding: env(safe-area-inset-top) env(safe-area-inset-right)
+          env(safe-area-inset-bottom) env(safe-area-inset-left);
+        box-sizing: border-box;
+        overflow: hidden;
+        background: #0a0e15;
+        overscroll-behavior: none;
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
       }
@@ -34,12 +41,33 @@
         width: 100% !important;
         height: 100% !important;
         outline: none;
+        touch-action: none;
       }
     </style>
   </head>
   <body>
     <div id="iced"></div>
     <script>
+      // 适配移动端安全区与软键盘：visualViewport 变化时同步页面高度，
+      // canvas 尺寸变化会通过 ResizeObserver 触发 winit/iced 重新布局。
+      (() => {
+        const root = document.documentElement;
+        const body = document.body;
+        const sync = () => {
+          const viewport = window.visualViewport;
+          const height = viewport ? viewport.height : window.innerHeight;
+          root.style.height = `${height}px`;
+          body.style.height = `${height}px`;
+        };
+        if (window.visualViewport) {
+          window.visualViewport.addEventListener("resize", sync);
+          window.visualViewport.addEventListener("scroll", sync);
+        }
+        window.addEventListener("resize", sync);
+        window.addEventListener("orientationchange", () => setTimeout(sync, 120));
+        sync();
+      })();
+
       // 手机端软键盘支持：winit 的 web 后端不支持 IME / 软键盘，
       // canvas 获得焦点也不会弹出输入法。这里用一个不可见的 input 接收
       // 触屏输入，再把 keydown 转发给 canvas，iced 的 text_input 照常处理。

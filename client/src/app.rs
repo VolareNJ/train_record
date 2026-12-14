@@ -2,6 +2,7 @@
 pub enum Tab
 {
     Today,
+    Training,
     History,
     Library,
     Settings,
@@ -15,7 +16,6 @@ pub enum Nav
     Record,
     ExerciseForm,
     ExerciseStats,
-    Phases,
     PhaseForm,
     Templates,
     TemplateForm,
@@ -29,6 +29,7 @@ pub enum Nav
 #[derive(Debug, Clone)]
 pub enum Message
 {
+    WindowResized(iced::Size),
     BootChecked(Result<crate::model::User, crate::api::ApiError>),
     ToggleLang,
     SetLang(crate::i18n::Lang),
@@ -64,6 +65,7 @@ pub enum Message
 pub struct App
 {
     pub lang: crate::i18n::Lang,
+    pub window_size: iced::Size,
     pub api: crate::api::Api,
     pub route: Nav,
     pub tab: Tab,
@@ -88,6 +90,24 @@ pub struct App
     pub backup: crate::pages::backup::State,
 }
 
+impl App
+{
+    pub fn is_compact(&self) -> bool
+    {
+        self.window_size.width < 540.0
+    }
+
+    pub fn is_narrow(&self) -> bool
+    {
+        self.window_size.width < 360.0
+    }
+}
+
+pub fn subscription(_app: &App) -> iced::Subscription<Message>
+{
+    iced::window::resize_events().map(|(_id, size)| Message::WindowResized(size))
+}
+
 pub fn boot() -> (App, iced::Task<Message>)
 {
     let lang = crate::platform::load_lang();
@@ -96,6 +116,7 @@ pub fn boot() -> (App, iced::Task<Message>)
     let api_for_task = api.clone();
     let app = App {
         lang,
+        window_size: iced::Size::new(390.0, 844.0),
         api,
         route: Nav::Login,
         tab: Tab::Today,
@@ -128,6 +149,11 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
     app.toast = None;
     match message
     {
+        Message::WindowResized(size) =>
+        {
+            app.window_size = size;
+            iced::Task::none()
+        },
         Message::BootChecked(result) => on_boot_checked(app, result),
         Message::ToggleLang =>
         {
@@ -253,6 +279,13 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
                         ));
                     }
                 },
+                Tab::Training =>
+                {
+                    tasks.push(crate::pages::phases::update(
+                        app,
+                        crate::pages::phases::Message::Refresh,
+                    ));
+                },
                 Tab::History =>
                 {
                     if app.history.calendar.is_none()
@@ -287,11 +320,6 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
         Nav::Record => iced::Task::none(),
         Nav::ExerciseForm => iced::Task::none(),
         Nav::ExerciseStats => iced::Task::none(),
-        Nav::Phases =>
-        {
-            app.route = Nav::Phases;
-            crate::pages::phases::update(app, crate::pages::phases::Message::Refresh)
-        },
         Nav::PhaseForm => iced::Task::none(),
         Nav::Templates =>
         {
@@ -447,7 +475,6 @@ pub fn view(app: &App) -> crate::ui::El<'_>
         Nav::Record => crate::pages::record::view(app),
         Nav::ExerciseForm => crate::pages::exercise_form::view(app),
         Nav::ExerciseStats => crate::pages::stats::view(app),
-        Nav::Phases => crate::pages::phases::view(app),
         Nav::PhaseForm => crate::pages::phase_form::view(app),
         Nav::Templates => crate::pages::templates::view(app),
         Nav::TemplateForm => crate::pages::template_form::view(app),
@@ -465,6 +492,11 @@ fn view_home(app: &App) -> crate::ui::El<'_>
     match app.tab
     {
         Tab::Today => crate::ui::home_page(app, common.today, crate::pages::today::view(app)),
+        Tab::Training =>
+        {
+            let title = crate::copy::phase::text(app.lang).title;
+            crate::ui::home_page(app, title, crate::pages::phases::content(app))
+        },
         Tab::History => crate::ui::home_page(app, common.history, crate::pages::history::view(app)),
         Tab::Library => crate::ui::home_page(app, common.library, crate::pages::library::view(app)),
         Tab::Settings =>

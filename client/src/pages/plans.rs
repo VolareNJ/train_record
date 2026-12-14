@@ -191,12 +191,12 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::plan::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     content = content.push(
         iced::widget::text(app.plans.phase_name.as_str())
-            .size(18)
-            .font(crate::style::bold())
-            .color(crate::style::TEXT),
+            .size(13)
+            .font(crate::style::medium())
+            .color(crate::style::PRIMARY_LIGHT),
     );
     content = content.push(crate::ui::primary_button(
         text.new_plan,
@@ -204,45 +204,21 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     ));
 
     let history_text = crate::copy::history::text(app.lang);
-    content = content.push(
-        iced::widget::row![
-            crate::ui::ghost_button(
-                history_text.prev,
-                crate::app::Message::Plans(Message::PrevMonth),
-            ),
-            iced::widget::container(
-                iced::widget::text(crate::platform::month_key(
-                    app.plans.calendar_year,
-                    app.plans.calendar_month,
-                ))
-                .size(18)
-                .font(crate::style::bold())
-                .color(crate::style::TEXT),
-            )
-            .width(iced::Length::Fill)
-            .center_x(iced::Length::Fill),
-            crate::ui::ghost_button(
-                history_text.next,
-                crate::app::Message::Plans(Message::NextMonth),
-            ),
-        ]
-        .width(iced::Length::Fill)
-        .align_y(iced::Alignment::Center),
-    );
-    let mut weekdays = iced::widget::row![].spacing(4);
+    let mut weekdays = iced::widget::row![].spacing(5);
     for label in history_text.weekdays
     {
         weekdays = weekdays.push(
             iced::widget::container(
                 iced::widget::text(label)
                     .size(11)
-                    .color(crate::style::MUTED),
+                    .color(crate::style::SUBTLE),
             )
             .width(iced::Length::FillPortion(1))
             .center_x(iced::Length::Fill),
         );
     }
-    content = content.push(weekdays);
+    let mut grid = iced::widget::column![weekdays].spacing(5);
+    let today = crate::platform::today();
     let offset =
         crate::platform::weekday_index(app.plans.calendar_year, app.plans.calendar_month, 1);
     let days = crate::platform::days_in_month(app.plans.calendar_year, app.plans.calendar_month);
@@ -264,7 +240,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     }
     for week in cells.chunks(7)
     {
-        let mut row = iced::widget::row![].spacing(4);
+        let mut row = iced::widget::row![].spacing(5);
         for (day, plan_id) in week
         {
             if *day == 0
@@ -272,42 +248,88 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 row = row.push(
                     iced::widget::space()
                         .width(iced::Length::FillPortion(1))
-                        .height(38),
-                );
-            }
-            else if let Some(plan_id) = plan_id
-            {
-                row = row.push(
-                    iced::widget::button(
-                        iced::widget::text(day.to_string())
-                            .size(14)
-                            .font(crate::style::bold()),
-                    )
-                    .width(iced::Length::FillPortion(1))
-                    .height(38)
-                    .padding(0)
-                    .style(crate::style::primary_button)
-                    .on_press(crate::app::Message::Plans(Message::Edit(*plan_id))),
+                        .height(42),
                 );
             }
             else
             {
+                let key = crate::platform::date_key(
+                    app.plans.calendar_year,
+                    app.plans.calendar_month,
+                    *day,
+                );
+                let is_today = key == today;
+                let active = plan_id.is_some();
                 row = row.push(
-                    iced::widget::container(
+                    iced::widget::button(
                         iced::widget::text(day.to_string())
-                            .size(14)
-                            .color(crate::style::MUTED),
+                            .size(13)
+                            .font(
+                                if active || is_today
+                                {
+                                    crate::style::bold()
+                                }
+                                else
+                                {
+                                    crate::style::regular()
+                                },
+                            )
+                            .color(
+                                if active
+                                {
+                                    iced::Color::WHITE
+                                }
+                                else if is_today
+                                {
+                                    crate::style::PRIMARY_LIGHT
+                                }
+                                else
+                                {
+                                    crate::style::TEXT
+                                },
+                            ),
                     )
                     .width(iced::Length::FillPortion(1))
-                    .height(38)
-                    .center_x(iced::Length::Fill)
-                    .align_y(iced::Alignment::Center)
-                    .style(crate::style::card_flat),
+                    .height(42)
+                    .padding(0)
+                    .style(crate::style::calendar_day(active, is_today))
+                    .on_press_maybe(
+                        plan_id.map(|id| crate::app::Message::Plans(Message::Edit(id))),
+                    ),
                 );
             }
         }
-        content = content.push(row);
+        grid = grid.push(row);
     }
+    content = content.push(crate::ui::card(
+        iced::widget::column![
+            iced::widget::row![
+                crate::ui::ghost_button(
+                    history_text.prev,
+                    crate::app::Message::Plans(Message::PrevMonth),
+                ),
+                iced::widget::container(
+                    iced::widget::text(crate::platform::month_key(
+                        app.plans.calendar_year,
+                        app.plans.calendar_month,
+                    ))
+                    .size(18)
+                    .font(crate::style::bold())
+                    .color(crate::style::TEXT),
+                )
+                .width(iced::Length::Fill)
+                .center_x(iced::Length::Fill),
+                crate::ui::ghost_button(
+                    history_text.next,
+                    crate::app::Message::Plans(Message::NextMonth),
+                ),
+            ]
+            .width(iced::Length::Fill)
+            .align_y(iced::Alignment::Center),
+            grid,
+        ]
+        .spacing(8),
+    ));
 
     if app.plans.loading
     {
@@ -366,7 +388,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         let mut card = iced::widget::column![
             iced::widget::row![
                 iced::widget::text(plan.date.as_str())
-                    .size(17)
+                    .size(16)
                     .font(crate::style::bold())
                     .color(crate::style::TEXT),
                 iced::widget::space().width(iced::Length::Fill),
@@ -386,23 +408,29 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     names
                 }
             )
-            .size(13)
-            .color(crate::style::MUTED),
-            iced::widget::text(common.or_not_set(&plan.note))
-                .size(13)
-                .color(crate::style::TEXT),
-            crate::ui::action_row([
-                crate::ui::secondary_button(
-                    common.edit,
-                    crate::app::Message::Plans(Message::Edit(plan.id)),
-                ),
-                crate::ui::danger_outline_button(
-                    common.delete,
-                    crate::app::Message::Plans(Message::Delete(plan.id)),
-                ),
-            ]),
+            .size(12)
+            .color(crate::style::MUTED)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
         ]
         .spacing(8);
+        if !plan.note.trim().is_empty()
+        {
+            card = card.push(crate::ui::inset_card(
+                iced::widget::text(plan.note.as_str())
+                    .size(12)
+                    .color(crate::style::TEXT),
+            ));
+        }
+        card = card.push(crate::ui::action_row([
+            crate::ui::secondary_button(
+                common.edit,
+                crate::app::Message::Plans(Message::Edit(plan.id)),
+            ),
+            crate::ui::danger_outline_button(
+                common.delete,
+                crate::app::Message::Plans(Message::Delete(plan.id)),
+            ),
+        ]));
         if app.plans.confirm_delete == Some(plan.id)
         {
             card = card.push(
@@ -426,5 +454,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
         content = content.push(crate::ui::card(card));
     }
-    crate::ui::detail_page(app, text.title, crate::app::Nav::Phases, content.into())
+    crate::ui::detail_page(
+        app,
+        text.title,
+        crate::app::Nav::Home(crate::app::Tab::Training),
+        content.into(),
+    )
 }

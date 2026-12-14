@@ -58,7 +58,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::history::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     content = content.push(
         iced::widget::text(app.day.date.as_str())
             .size(18)
@@ -99,7 +99,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 
     for (part, records) in groups
     {
-        content = content.push(crate::ui::section_title(crate::i18n::part_label(
+        content = content.push(crate::ui::group_label(crate::i18n::part_label(
             app.lang, &part,
         )));
         for record in records

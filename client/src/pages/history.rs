@@ -118,39 +118,52 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::history::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
-    content = content.push(
-        iced::widget::row![
-            crate::ui::ghost_button(text.prev, crate::app::Message::History(Message::Prev)),
-            iced::widget::container(
-                iced::widget::text(crate::platform::month_key(
-                    app.history.year,
-                    app.history.month
-                ))
-                .size(20)
-                .font(crate::style::bold())
-                .color(crate::style::TEXT),
-            )
-            .width(iced::Length::Fill)
-            .center_x(iced::Length::Fill),
-            crate::ui::ghost_button(text.next, crate::app::Message::History(Message::Next)),
-        ]
-        .width(iced::Length::Fill)
-        .spacing(8)
-        .align_y(iced::Alignment::Center),
-    );
+    let mut content = iced::widget::column![].spacing(14);
 
     let current_year = app.history.year;
     let years = (current_year.saturating_sub(5)..=current_year.saturating_add(1))
         .map(|year| year.to_string())
         .collect::<Vec<_>>();
-    content = content.push(crate::ui::pick_field(
-        text.year,
-        years,
-        Some(current_year.to_string()),
-        move |value| {
-            crate::app::Message::History(Message::Year(value.parse().unwrap_or(current_year)))
-        },
+    let year_pick = iced::widget::pick_list(years, Some(current_year.to_string()), move |value| {
+        crate::app::Message::History(Message::Year(value.parse().unwrap_or(current_year)))
+    })
+    .width(iced::Length::Fixed(112.0))
+    .padding([8, 10])
+    .text_size(13)
+    .font(crate::style::regular())
+    .style(crate::style::pick_list)
+    .menu_style(crate::style::pick_menu);
+
+    content = content.push(crate::ui::card(
+        iced::widget::column![
+            iced::widget::row![
+                crate::ui::ghost_button(text.prev, crate::app::Message::History(Message::Prev)),
+                iced::widget::container(
+                    iced::widget::text(crate::platform::month_key(
+                        app.history.year,
+                        app.history.month
+                    ))
+                    .size(19)
+                    .font(crate::style::bold())
+                    .color(crate::style::TEXT),
+                )
+                .width(iced::Length::Fill)
+                .center_x(iced::Length::Fill),
+                crate::ui::ghost_button(text.next, crate::app::Message::History(Message::Next)),
+            ]
+            .width(iced::Length::Fill)
+            .align_y(iced::Alignment::Center),
+            iced::widget::row![
+                iced::widget::text(text.year)
+                    .size(12)
+                    .color(crate::style::MUTED)
+                    .width(iced::Length::Fill),
+                year_pick,
+            ]
+            .width(iced::Length::Fill)
+            .align_y(iced::Alignment::Center),
+        ]
+        .spacing(8),
     ));
 
     if app.history.loading
@@ -171,28 +184,24 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 
     if let Some(calendar) = &app.history.calendar
     {
-        let mut weekdays = iced::widget::row![].spacing(4);
+        let today = crate::platform::today();
+        let mut weekdays = iced::widget::row![].spacing(5);
         for label in text.weekdays
         {
             weekdays = weekdays.push(
                 iced::widget::container(
                     iced::widget::text(label)
-                        .size(12)
-                        .color(crate::style::MUTED),
+                        .size(11)
+                        .color(crate::style::SUBTLE),
                 )
                 .width(iced::Length::FillPortion(1))
                 .center_x(iced::Length::Fill),
             );
         }
-        content = content.push(weekdays);
-
+        let mut grid = iced::widget::column![weekdays].spacing(5);
         let offset = crate::platform::weekday_index(app.history.year, app.history.month, 1);
         let days = crate::platform::days_in_month(app.history.year, app.history.month);
-        let mut cells: Vec<(u32, bool)> = Vec::new();
-        for _ in 0..offset
-        {
-            cells.push((0, false));
-        }
+        let mut cells: Vec<(u32, bool)> = vec![(0, false); offset as usize];
         for day in 1..=days
         {
             let key = crate::platform::date_key(app.history.year, app.history.month, day);
@@ -203,10 +212,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         {
             cells.push((0, false));
         }
-
         for week in cells.chunks(7)
         {
-            let mut row = iced::widget::row![].spacing(4);
+            let mut row = iced::widget::row![].spacing(5);
             for (day, trained) in week
             {
                 if *day == 0
@@ -214,66 +222,91 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     row = row.push(
                         iced::widget::space()
                             .width(iced::Length::FillPortion(1))
-                            .height(40),
+                            .height(42),
                     );
                 }
                 else
                 {
                     let key = crate::platform::date_key(app.history.year, app.history.month, *day);
-                    if *trained
-                    {
-                        row = row.push(
-                            iced::widget::button(
-                                iced::widget::text(day.to_string())
-                                    .size(14)
-                                    .font(crate::style::regular()),
-                            )
-                            .width(iced::Length::FillPortion(1))
-                            .height(40)
-                            .padding(0)
-                            .style(crate::style::primary_button)
-                            .on_press(crate::app::Message::OpenDay(key)),
-                        );
-                    }
-                    else
-                    {
-                        row = row.push(
-                            iced::widget::container(
-                                iced::widget::text(day.to_string())
-                                    .size(14)
-                                    .color(crate::style::MUTED),
-                            )
-                            .width(iced::Length::FillPortion(1))
-                            .height(40)
-                            .center_x(iced::Length::Fill)
-                            .align_y(iced::Alignment::Center)
-                            .style(crate::style::card_flat),
-                        );
-                    }
+                    let is_today = key == today;
+                    row = row.push(
+                        iced::widget::button(
+                            iced::widget::text(day.to_string())
+                                .size(13)
+                                .font(
+                                    if *trained || is_today
+                                    {
+                                        crate::style::bold()
+                                    }
+                                    else
+                                    {
+                                        crate::style::regular()
+                                    },
+                                )
+                                .color(
+                                    if *trained
+                                    {
+                                        iced::Color::WHITE
+                                    }
+                                    else if is_today
+                                    {
+                                        crate::style::PRIMARY_LIGHT
+                                    }
+                                    else
+                                    {
+                                        crate::style::TEXT
+                                    },
+                                ),
+                        )
+                        .width(iced::Length::FillPortion(1))
+                        .height(42)
+                        .padding(0)
+                        .style(crate::style::calendar_day(*trained, is_today))
+                        .on_press_maybe(trained.then_some(crate::app::Message::OpenDay(key))),
+                    );
                 }
             }
-            content = content.push(row);
+            grid = grid.push(row);
         }
+        content = content.push(
+            iced::widget::container(grid)
+                .padding(12)
+                .style(crate::style::card),
+        );
 
-        content = content.push(crate::ui::section_title(text.training_days));
         if calendar.train_days.is_empty()
         {
-            content = content.push(crate::ui::muted(text.no_training));
+            content = content.push(
+                iced::widget::container(
+                    iced::widget::text(text.no_training)
+                        .size(12)
+                        .color(crate::style::SUBTLE),
+                )
+                .width(iced::Length::Fill)
+                .center_x(iced::Length::Fill),
+            );
         }
         else
         {
-            let mut list = iced::widget::column![].spacing(6);
+            content = content.push(crate::ui::section_title(text.training_days));
+            let mut list = iced::widget::column![].spacing(8);
             for date in calendar.train_days.iter().rev()
             {
                 list = list.push(
                     iced::widget::button(
-                        iced::widget::text(date.as_str())
-                            .size(14)
-                            .color(crate::style::TEXT),
+                        iced::widget::row![
+                            iced::widget::text(date.as_str())
+                                .size(14)
+                                .font(crate::style::medium())
+                                .color(crate::style::TEXT)
+                                .width(iced::Length::Fill),
+                            iced::widget::text("›").size(20).color(crate::style::SUBTLE),
+                        ]
+                        .align_y(iced::Alignment::Center),
                     )
                     .width(iced::Length::Fill)
-                    .padding([9, 12])
-                    .style(crate::style::secondary_button)
+                    .padding([11, 14])
+                    .style(crate::style::list_button)
                     .on_press(crate::app::Message::OpenDay(date.clone())),
                 );
             }
@@ -281,7 +314,6 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
     }
 
-    content = content.push(crate::ui::section_title(text.by_exercise));
     let mut parts = app
         .library
         .items
@@ -302,8 +334,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .as_deref()
         .map(|part| crate::i18n::part_label(app.lang, part))
         .unwrap_or_else(|| text.all_parts.to_string());
+    content = content.push(crate::ui::section_title(text.by_exercise));
     content = content.push(crate::ui::pick_field(
-        text.by_exercise,
+        text.filter,
         options,
         Some(selected),
         |value| crate::app::Message::History(Message::Filter(value)),
@@ -314,6 +347,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     }
     else
     {
+        let mut list = iced::widget::column![].spacing(8);
         for exercise in &app.library.items
         {
             if app
@@ -324,42 +358,49 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             {
                 continue;
             }
-            content = content.push(
+            list = list.push(
                 iced::widget::button(
                     iced::widget::row![
                         iced::widget::column![
                             iced::widget::text(exercise.name.as_str())
-                                .size(15)
+                                .size(14)
+                                .font(crate::style::medium())
                                 .color(crate::style::TEXT),
                             iced::widget::text(crate::i18n::part_label(
                                 app.lang,
                                 &exercise.body_part
                             ))
-                            .size(12)
-                            .color(crate::style::MUTED),
+                            .size(11)
+                            .color(crate::style::SUBTLE),
                         ]
                         .spacing(3)
                         .width(iced::Length::Fill),
-                        iced::widget::text(
-                            exercise
-                                .last_record_date
-                                .as_deref()
-                                .unwrap_or(common.not_set)
-                        )
-                        .size(12)
-                        .color(crate::style::MUTED),
+                        iced::widget::column![
+                            iced::widget::text(
+                                exercise
+                                    .last_record_date
+                                    .as_deref()
+                                    .unwrap_or(common.not_set)
+                            )
+                            .size(11)
+                            .color(crate::style::MUTED),
+                            iced::widget::text("›").size(18).color(crate::style::SUBTLE),
+                        ]
+                        .spacing(2)
+                        .align_x(iced::Alignment::End),
                     ]
                     .align_y(iced::Alignment::Center),
                 )
                 .width(iced::Length::Fill)
-                .padding([9, 12])
-                .style(crate::style::secondary_button)
+                .padding([11, 14])
+                .style(crate::style::list_button)
                 .on_press(crate::app::Message::OpenStats(
                     exercise.id,
                     exercise.name.clone(),
                 )),
             );
         }
+        content = content.push(list);
     }
 
     content.into()

@@ -146,19 +146,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::settings::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(12);
+    let mut content = iced::widget::column![].spacing(14);
     let user = app.user.as_ref();
 
     let account = iced::widget::column![
-        crate::ui::section_title(common.account),
-        iced::widget::text(
-            user.map(|user| user.username.as_str())
-                .unwrap_or(common.unknown)
-        )
-        .size(20)
-        .font(crate::style::bold())
-        .color(crate::style::TEXT),
         iced::widget::row![
+            crate::ui::section_title(common.account),
+            iced::widget::space().width(iced::Length::Fill),
             crate::ui::badge(
                 if user.is_some_and(|user| user.is_admin)
                 {
@@ -177,11 +171,22 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     crate::style::MUTED
                 },
             ),
-            iced::widget::text(format!("ID {}", user.map(|user| user.id).unwrap_or(0)))
-                .size(12)
-                .color(crate::style::MUTED),
         ]
-        .spacing(8),
+        .align_y(iced::Alignment::Center),
+        iced::widget::row![
+            iced::widget::text(
+                user.map(|user| user.username.as_str())
+                    .unwrap_or(common.unknown)
+            )
+            .size(22)
+            .font(crate::style::bold())
+            .color(crate::style::TEXT),
+            iced::widget::text(format!("ID {}", user.map(|user| user.id).unwrap_or(0)))
+                .size(11)
+                .color(crate::style::SUBTLE),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::End),
         crate::ui::text_field(
             text.body_weight,
             text.body_weight_hint,
@@ -215,17 +220,52 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     {
         let mut overview = iced::widget::column![
             crate::ui::section_title(text.overview),
-            crate::ui::stat_line(text.phases, dashboard.phase_count.to_string()),
-            crate::ui::stat_line(text.exercises, dashboard.exercise_count.to_string()),
-            crate::ui::stat_line(text.templates, dashboard.template_count.to_string()),
-            crate::ui::stat_line(text.plans, dashboard.plan_count.to_string()),
+            iced::widget::row![
+                crate::ui::metric_tile(
+                    text.phases,
+                    dashboard.phase_count.to_string(),
+                    crate::style::PRIMARY_LIGHT,
+                ),
+                crate::ui::metric_tile(
+                    text.exercises,
+                    dashboard.exercise_count.to_string(),
+                    crate::style::SUCCESS,
+                ),
+            ]
+            .spacing(8),
+            iced::widget::row![
+                crate::ui::metric_tile(
+                    text.templates,
+                    dashboard.template_count.to_string(),
+                    crate::style::WARN,
+                ),
+                crate::ui::metric_tile(
+                    text.plans,
+                    dashboard.plan_count.to_string(),
+                    crate::style::TEXT,
+                ),
+            ]
+            .spacing(8),
         ]
-        .spacing(6);
+        .spacing(8);
         if let Some(phase) = &dashboard.current_phase
         {
-            overview = overview.push(crate::ui::stat_line(
-                text.current_phase,
-                format!("{} ({})", phase.name, common.days_text(phase.days)),
+            overview = overview.push(crate::ui::inset_card(
+                iced::widget::row![
+                    iced::widget::text(text.current_phase)
+                        .size(11)
+                        .color(crate::style::SUBTLE)
+                        .width(iced::Length::Fill),
+                    iced::widget::text(phase.name.as_str())
+                        .size(13)
+                        .font(crate::style::bold())
+                        .color(crate::style::TEXT),
+                    iced::widget::text(common.days_text(phase.days))
+                        .size(11)
+                        .color(crate::style::MUTED),
+                ]
+                .spacing(8)
+                .align_y(iced::Alignment::Center),
             ));
         }
         content = content.push(crate::ui::card(overview));
@@ -240,7 +280,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         crate::ui::section_title(text.training),
         crate::ui::wide_secondary_button(
             text.phases_plans,
-            crate::app::Message::Nav(crate::app::Nav::Phases),
+            crate::app::Message::Tab(crate::app::Tab::Training),
         ),
     ]
     .spacing(10);
@@ -248,15 +288,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 
     let language = iced::widget::column![
         crate::ui::section_title(common.language),
-        crate::ui::pick_field(
-            common.language,
+        iced::widget::pick_list(
             vec![
                 crate::i18n::Lang::Zh.label().to_string(),
                 crate::i18n::Lang::En.label().to_string(),
             ],
             Some(app.lang.label().to_string()),
             |label| crate::app::Message::Settings(Message::Language(label)),
-        ),
+        )
+        .width(iced::Length::Fill)
+        .padding([10, 13])
+        .text_size(15)
+        .font(crate::style::regular())
+        .style(crate::style::pick_list)
+        .menu_style(crate::style::pick_menu),
     ]
     .spacing(10);
     content = content.push(crate::ui::card(language));
@@ -264,7 +309,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let info = iced::widget::column![
         crate::ui::section_title(text.about),
         crate::ui::stat_line(common.server, app.api.base_url()),
-        crate::ui::stat_line(text.version, "0.1.0"),
+        crate::ui::stat_line(text.version, env!("CARGO_PKG_VERSION")),
         crate::ui::muted(text.about_text),
     ]
     .spacing(8);
