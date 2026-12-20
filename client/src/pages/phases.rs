@@ -142,10 +142,23 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::phase::text(app.lang);
     let common = crate::copy::common(app.lang);
     let mut content = iced::widget::column![].spacing(14);
-    content = content.push(crate::ui::primary_button(
-        text.new_phase,
-        crate::app::Message::Phases(Message::New),
-    ));
+    let create =
+        crate::ui::create_button(text.new_phase, crate::app::Message::Phases(Message::New));
+    if app.phases.items.is_empty() && !app.phases.loading && app.phases.error.is_none()
+    {
+        return crate::ui::welcome(app, text.empty, text.start_training, create);
+    }
+    if app.is_wide()
+    {
+        content = content.push(
+            iced::widget::container(iced::widget::container(create).max_width(205))
+                .align_right(iced::Length::Fill),
+        );
+    }
+    else
+    {
+        content = content.push(create);
+    }
     if app.phases.loading
     {
         content = content.push(crate::ui::loading(common.loading));
@@ -161,38 +174,24 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
-    if app.phases.items.is_empty() && !app.phases.loading
+    for (title, archived) in [(text.active, false), (text.archived, true)]
     {
-        content = content.push(crate::ui::empty_card(
-            text.empty,
-            text.archived_hint,
-            Some(crate::ui::secondary_button(
-                text.new_phase,
-                crate::app::Message::Phases(Message::New),
-            )),
-        ));
-    }
-
-    let active: Vec<&crate::model::Phase> = app
-        .phases
-        .items
-        .iter()
-        .filter(|phase| !phase.archived)
-        .collect();
-    let archived: Vec<&crate::model::Phase> = app
-        .phases
-        .items
-        .iter()
-        .filter(|phase| phase.archived)
-        .collect();
-
-    for (title, phases) in [(text.active, active), (text.archived, archived)]
-    {
-        if phases.is_empty()
+        let mut phases = app
+            .phases
+            .items
+            .iter()
+            .filter(|phase| phase.archived == archived)
+            .peekable();
+        if phases.peek().is_none()
         {
             continue;
         }
         content = content.push(crate::ui::section_title(title));
+        if archived
+        {
+            content = content.push(crate::ui::muted(text.archived_hint));
+        }
+        let mut cards = crate::ui::cards(app);
         for phase in phases
         {
             let mut actions = vec![
@@ -219,6 +218,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
                         .size(17)
                         .font(crate::style::bold())
                         .color(crate::style::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                         .width(iced::Length::Fill),
                     crate::ui::badge(
                         if phase.archived
@@ -241,7 +241,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
                 ]
                 .align_y(iced::Alignment::Center),
                 iced::widget::text(common.days_text(phase.days))
-                    .size(12)
+                    .size(14)
                     .color(crate::style::MUTED),
             ]
             .spacing(6);
@@ -249,7 +249,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
             {
                 card = card.push(crate::ui::inset_card(
                     iced::widget::text(phase.note.as_str())
-                        .size(12)
+                        .size(14)
                         .color(crate::style::TEXT),
                 ));
             }
@@ -260,7 +260,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
                 card = card.push(
                     iced::widget::column![
                         iced::widget::text(text.archive_confirm)
-                            .size(12)
+                            .size(14)
                             .color(crate::style::DANGER),
                         crate::ui::action_row([
                             crate::ui::danger_button(
@@ -290,8 +290,9 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
                     crate::app::Message::Phases(Message::Archive(phase.id, !phase.archived)),
                 )));
             }
-            content = content.push(crate::ui::card(card));
+            cards = cards.push(crate::ui::card(card));
         }
+        content = content.push(cards);
     }
 
     content.into()

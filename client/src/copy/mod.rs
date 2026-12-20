@@ -32,7 +32,6 @@ pub struct Common
     pub kg: &'static str,
     pub sets: &'static str,
     pub reps: &'static str,
-    pub weight: &'static str,
     pub rest: &'static str,
     pub feeling: &'static str,
     pub strategy: &'static str,
@@ -45,6 +44,7 @@ pub struct Common
     pub history: &'static str,
     pub library: &'static str,
     pub settings: &'static str,
+    pub brand: &'static str,
     pub lang_switch: &'static str,
     pub server: &'static str,
     pub admin: &'static str,
@@ -80,7 +80,6 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             kg: "公斤",
             sets: "组数",
             reps: "次数",
-            weight: "重量",
             rest: "休息",
             feeling: "感受",
             strategy: "策略",
@@ -93,7 +92,8 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             history: "历史",
             library: "动作",
             settings: "我的",
-            lang_switch: "中 / EN",
+            brand: "TRAIN RECORD",
+            lang_switch: "EN",
             server: "服务器",
             admin: "管理员",
             open: "打开",
@@ -123,7 +123,6 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             kg: "kg",
             sets: "Sets",
             reps: "Reps",
-            weight: "Weight",
             rest: "Rest",
             feeling: "Feeling",
             strategy: "Strategy",
@@ -136,7 +135,8 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             history: "History",
             library: "Exercises",
             settings: "Me",
-            lang_switch: "中 / EN",
+            brand: "TRAIN RECORD",
+            lang_switch: "中文",
             server: "Server",
             admin: "Admin",
             open: "Open",
@@ -170,12 +170,46 @@ impl Common
         }
     }
 
-    pub fn number_text(&self, value: Option<i64>) -> String
+    pub fn rest_time(&self, value: Option<i64>) -> String
     {
-        match value
+        match (self.lang, value)
         {
-            Some(value) => value.to_string(),
-            None => self.not_set.to_string(),
+            (crate::i18n::Lang::Zh, Some(seconds)) => format!("休息 {seconds} 秒"),
+            (crate::i18n::Lang::En, Some(seconds)) => format!("Rest {seconds}s"),
+            (_, None) => format!("{} {}", self.rest, self.not_set),
+        }
+    }
+
+    pub fn observed_label(
+        &self,
+        mode: &str,
+        weight: f64,
+        bar_weight: f64,
+        body_weight: Option<f64>,
+        unit: &str,
+    ) -> String
+    {
+        match (mode, body_weight)
+        {
+            ("bar", _) if weight >= bar_weight =>
+            {
+                let plate = crate::weight::unit_value((weight - bar_weight) / 2.0, unit);
+                match self.lang
+                {
+                    crate::i18n::Lang::Zh => format!("杆 {bar_weight}kg · 单侧 {plate}"),
+                    crate::i18n::Lang::En => format!("{bar_weight}kg bar · {plate} per side"),
+                }
+            },
+            ("support", Some(body)) if body >= weight =>
+            {
+                let support = crate::weight::unit_value(body - weight, unit);
+                match self.lang
+                {
+                    crate::i18n::Lang::Zh => format!("体重 {body}kg · 支撑 {support}"),
+                    crate::i18n::Lang::En => format!("{body}kg body · {support} assisted"),
+                }
+            },
+            _ => crate::weight::unit_value(weight, unit),
         }
     }
 
@@ -193,22 +227,38 @@ impl Common
 
     pub fn days_ago(&self, days: i64) -> String
     {
-        match self.lang
+        match (self.lang, days)
         {
-            crate::i18n::Lang::Zh => format!("{days} 天前"),
-            crate::i18n::Lang::En => format!("{days} days ago"),
+            (_, 0) => self.today.to_string(),
+            (crate::i18n::Lang::Zh, _) => format!("{days} 天前"),
+            (crate::i18n::Lang::En, 1) => "Yesterday".into(),
+            (crate::i18n::Lang::En, _) => format!("{days} days ago"),
         }
     }
+}
 
-    pub fn or_not_set(&self, value: &str) -> String
+#[cfg(test)]
+mod tests
+{
+    #[test]
+    fn localized_load_and_rest_labels()
     {
-        if value.trim().is_empty()
-        {
-            self.not_set.to_string()
-        }
-        else
-        {
-            value.to_string()
-        }
+        let zh = super::common(crate::i18n::Lang::Zh);
+        let en = super::common(crate::i18n::Lang::En);
+        assert_eq!(
+            zh.observed_label("bar", 85.0, 20.0, None, "kg"),
+            "杆 20kg · 单侧 32.5kg"
+        );
+        assert_eq!(
+            en.observed_label("bar", 65.36, 20.0, None, "lb"),
+            "20kg bar · 50lb per side"
+        );
+        assert_eq!(
+            zh.observed_label("support", 58.0, 0.0, Some(70.0), "kg"),
+            "体重 70kg · 支撑 12kg"
+        );
+        assert_eq!(en.observed_label("support", 58.0, 0.0, None, "kg"), "58kg");
+        assert_eq!(zh.rest_time(Some(90)), "休息 90 秒");
+        assert_eq!(en.rest_time(Some(90)), "Rest 90s");
     }
 }

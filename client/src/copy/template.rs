@@ -7,6 +7,7 @@ pub struct Text
     pub use_template: &'static str,
     pub delete_confirm: &'static str,
     pub items: &'static str,
+    pub name_hint: &'static str,
     pub create_title: &'static str,
     pub edit_title: &'static str,
     pub pick_exercise: &'static str,
@@ -24,6 +25,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
     match lang
     {
         crate::i18n::Lang::Zh => Text {
+            name_hint: "A 分化",
             title: "训练模板",
             new_template: "新建模板",
             empty: "本阶段还没有模板",
@@ -42,6 +44,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             add_hint: "按训练顺序添加动作，可上移下移调整",
         },
         crate::i18n::Lang::En => Text {
+            name_hint: "Workout A",
             title: "Templates",
             new_template: "New template",
             empty: "No templates in this phase",

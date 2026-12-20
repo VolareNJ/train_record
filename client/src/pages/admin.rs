@@ -162,14 +162,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         "user",
         &app.admin.username,
         |value| crate::app::Message::Admin(Message::Username(value)),
-        false,
+        crate::keyboard::Kind::Text,
     ));
     content = content.push(crate::ui::text_field(
         text.password,
         "******",
         &app.admin.password,
         |value| crate::app::Message::Admin(Message::Password(value)),
-        true,
+        crate::keyboard::Kind::Password,
     ));
     content = content.push(crate::ui::checkbox_field(
         text.is_admin,

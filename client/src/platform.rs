@@ -279,36 +279,26 @@ fn civil_from_days(days: i64) -> (i64, i64, i64)
     (if month <= 2 { year + 1 } else { year }, month, day)
 }
 
-pub fn add_days(date: &str, delta: i64) -> Option<String>
+pub fn day_number(date: &str) -> Option<i64>
 {
-    let parts = date.split('-').collect::<Vec<_>>();
-    if parts.len() != 3
+    let mut fields = date.split('-');
+    let year = fields.next()?.parse::<i32>().ok()?;
+    let month = fields.next()?.parse::<u32>().ok()?;
+    let day = fields.next()?.parse::<u32>().ok()?;
+    if fields.next().is_some()
+        || !(1..=12).contains(&month)
+        || day == 0
+        || day > days_in_month(year, month)
     {
         return None;
     }
-    let year = parts[0].parse::<i64>().ok()?;
-    let month = parts[1].parse::<i64>().ok()?;
-    let day = parts[2].parse::<i64>().ok()?;
-    let (year, month, day) = civil_from_days(days_from_civil(year, month, day) + delta);
-    Some(format!("{year:04}-{month:02}-{day:02}"))
+    Some(days_from_civil(year.into(), month.into(), day.into()))
 }
 
-pub fn days_since(date: &str) -> Option<i64>
+pub fn add_days(date: &str, delta: i64) -> Option<String>
 {
-    let parts = date.split('-').collect::<Vec<_>>();
-    if parts.len() != 3
-    {
-        return None;
-    }
-    let year = parts[0].parse::<i64>().ok()?;
-    let month = parts[1].parse::<i64>().ok()?;
-    let day = parts[2].parse::<i64>().ok()?;
-    let today = today();
-    let today_parts = today.split('-').collect::<Vec<_>>();
-    let today_year = today_parts.first()?.parse::<i64>().ok()?;
-    let today_month = today_parts.get(1)?.parse::<i64>().ok()?;
-    let today_day = today_parts.get(2)?.parse::<i64>().ok()?;
-    Some(days_from_civil(today_year, today_month, today_day) - days_from_civil(year, month, day))
+    let (year, month, day) = civil_from_days(day_number(date)? + delta);
+    Some(format!("{year:04}-{month:02}-{day:02}"))
 }
 
 pub fn month_key(year: i32, month: u32) -> String
@@ -385,9 +375,46 @@ pub fn valid_date(value: &str) -> bool
     year > 1900 && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
 }
 
+pub fn open_url(url: &str)
+{
+    #[cfg(target_arch = "wasm32")]
+    {
+        if let Some(window) = web_sys::window()
+        {
+            let _ = window.open_with_url_and_target(url, "_blank");
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(url).spawn();
+        #[cfg(target_os = "windows")]
+        let _ = std::process::Command::new("cmd")
+            .args(["/C", "start", "", url])
+            .spawn();
+        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
+        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    }
+}
+
 #[cfg(test)]
 mod tests
 {
+    #[test]
+    fn dates_across_calendar_boundaries()
+    {
+        assert_eq!(
+            super::add_days("2024-03-01", -1).as_deref(),
+            Some("2024-02-29")
+        );
+        assert_eq!(
+            super::add_days("2025-12-31", 1).as_deref(),
+            Some("2026-01-01")
+        );
+        assert_eq!(super::day_number("2025-02-29"), None);
+        assert_eq!(super::day_number("2026-11-11-12"), None);
+    }
+
     #[test]
     fn month_shift_wraps()
     {
@@ -418,27 +445,5 @@ mod tests
         assert!(!crate::platform::valid_date("2026-02-30"));
         assert!(!crate::platform::valid_date("2026-1-1"));
         assert!(!crate::platform::valid_date(""));
-    }
-}
-
-pub fn open_url(url: &str)
-{
-    #[cfg(target_arch = "wasm32")]
-    {
-        if let Some(window) = web_sys::window()
-        {
-            let _ = window.open_with_url_and_target(url, "_blank");
-        }
-    }
-    #[cfg(not(target_arch = "wasm32"))]
-    {
-        #[cfg(target_os = "macos")]
-        let _ = std::process::Command::new("open").arg(url).spawn();
-        #[cfg(target_os = "windows")]
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", url])
-            .spawn();
-        #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
-        let _ = std::process::Command::new("xdg-open").arg(url).spawn();
     }
 }

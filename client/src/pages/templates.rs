@@ -176,11 +176,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let mut content = iced::widget::column![].spacing(14);
     content = content.push(
         iced::widget::text(app.templates.phase_name.as_str())
-            .size(12)
+            .size(14)
             .font(crate::style::medium())
             .color(crate::style::PRIMARY_LIGHT),
     );
-    content = content.push(crate::ui::primary_button(
+    content = content.push(crate::ui::create_button(
         text.new_template,
         crate::app::Message::Templates(Message::New),
     ));
@@ -199,16 +199,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
-    if app.templates.items.is_empty() && !app.templates.loading
+    if app.templates.items.is_empty() && !app.templates.loading && app.templates.error.is_none()
     {
-        content = content.push(crate::ui::empty_card(
-            text.empty,
-            text.add_hint,
-            Some(crate::ui::secondary_button(
-                text.new_template,
-                crate::app::Message::Templates(Message::New),
-            )),
-        ));
+        content = content.push(crate::ui::empty_card(text.empty, text.add_hint, None));
     }
     for template in &app.templates.items
     {
@@ -223,16 +216,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 iced::widget::text(template.name.as_str())
                     .size(17)
                     .font(crate::style::bold())
-                    .color(crate::style::TEXT),
-                iced::widget::space().width(iced::Length::Fill),
-                crate::ui::ghost_button(
-                    "↑",
-                    crate::app::Message::Templates(Message::MoveUp(template.id)),
-                ),
-                crate::ui::ghost_button(
-                    "↓",
-                    crate::app::Message::Templates(Message::MoveDown(template.id)),
-                ),
+                    .color(crate::style::TEXT)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                    .width(iced::Length::Fill),
                 crate::ui::badge(
                     format!("{} {}", template.items.len(), text.items),
                     crate::style::PRIMARY_LIGHT,
@@ -249,9 +235,19 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     names
                 }
             )
-            .size(12)
+            .size(14)
             .color(crate::style::MUTED)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            crate::ui::action_row([
+                crate::ui::ghost_button(
+                    text.move_up,
+                    crate::app::Message::Templates(Message::MoveUp(template.id)),
+                ),
+                crate::ui::ghost_button(
+                    text.move_down,
+                    crate::app::Message::Templates(Message::MoveDown(template.id)),
+                ),
+            ]),
             crate::ui::action_row([
                 crate::ui::secondary_button(
                     text.use_template,
@@ -273,7 +269,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             card = card.push(
                 iced::widget::column![
                     iced::widget::text(text.delete_confirm)
-                        .size(12)
+                        .size(14)
                         .color(crate::style::DANGER),
                     crate::ui::action_row([
                         crate::ui::danger_button(

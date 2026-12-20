@@ -2,13 +2,15 @@
 pub struct Text
 {
     pub title: &'static str,
-    pub subtitle: &'static str,
     pub username: &'static str,
     pub password: &'static str,
+    pub username_hint: &'static str,
+    pub password_hint: &'static str,
     pub submit: &'static str,
     pub signing_in: &'static str,
     pub hint: &'static str,
     pub remember: &'static str,
+    pub invalid: &'static str,
 }
 
 pub fn text(lang: crate::i18n::Lang) -> Text
@@ -16,24 +18,28 @@ pub fn text(lang: crate::i18n::Lang) -> Text
     match lang
     {
         crate::i18n::Lang::Zh => Text {
-            title: "训练记录",
-            subtitle: "手机训练，随时落库",
+            title: "登录训练记录",
             username: "用户名",
             password: "密码",
+            username_hint: "输入用户名",
+            password_hint: "输入密码",
             submit: "登录",
             signing_in: "登录中",
-            hint: "使用管理员分配的账号登录",
-            remember: "登录状态保持三十天",
+            hint: "请用管理员所授账号登录",
+            remember: "登录状态保留三十天",
+            invalid: "用户名或密码有误",
         },
         crate::i18n::Lang::En => Text {
-            title: "Train Record",
-            subtitle: "Log every set from your phone",
+            title: "Sign in to Train Record",
             username: "Username",
             password: "Password",
+            username_hint: "Enter your username",
+            password_hint: "Enter your password",
             submit: "Sign in",
             signing_in: "Signing in",
-            hint: "Use the account provided by the administrator",
-            remember: "Your session lasts thirty days",
+            hint: "Use the account provided by your administrator.",
+            remember: "Stay signed in for 30 days",
+            invalid: "Incorrect username or password",
         },
     }
 }

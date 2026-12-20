@@ -30,6 +30,7 @@ pub enum Nav
 pub enum Message
 {
     WindowResized(iced::Size),
+    TabFocus(bool),
     BootChecked(Result<crate::model::User, crate::api::ApiError>),
     ToggleLang,
     SetLang(crate::i18n::Lang),
@@ -97,15 +98,42 @@ impl App
         self.window_size.width < 540.0
     }
 
-    pub fn is_narrow(&self) -> bool
+    pub fn is_wide(&self) -> bool
     {
-        self.window_size.width < 360.0
+        self.window_size.width >= 840.0
+    }
+
+    pub fn gutter(&self) -> u16
+    {
+        if self.window_size.width < 360.0
+        {
+            12
+        }
+        else if self.is_compact()
+        {
+            16
+        }
+        else
+        {
+            28
+        }
     }
 }
 
 pub fn subscription(_app: &App) -> iced::Subscription<Message>
 {
-    iced::window::resize_events().map(|(_id, size)| Message::WindowResized(size))
+    iced::event::listen_with(|event, _, _| match event
+    {
+        iced::Event::Window(
+            iced::window::Event::Opened { size, .. } | iced::window::Event::Resized(size),
+        ) => Some(Message::WindowResized(size)),
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed {
+            key: iced::keyboard::Key::Named(iced::keyboard::key::Named::Tab),
+            modifiers,
+            ..
+        }) => Some(Message::TabFocus(modifiers.shift())),
+        _ => None,
+    })
 }
 
 pub fn boot() -> (App, iced::Task<Message>)
@@ -146,14 +174,49 @@ pub fn boot() -> (App, iced::Task<Message>)
 
 pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
 {
-    app.toast = None;
+    let previous = app.route;
+    let task = dispatch(app, message);
+    if previous == app.route
+    {
+        task
+    }
+    else
+    {
+        #[cfg(target_arch = "wasm32")]
+        crate::keyboard::clear_input();
+        iced::Task::batch([
+            task,
+            iced::widget::operation::snap_to(
+                crate::ui::PAGE_SCROLL,
+                iced::widget::operation::RelativeOffset::START,
+            ),
+        ])
+    }
+}
+
+fn dispatch(app: &mut App, message: Message) -> iced::Task<Message>
+{
+    if !matches!(message, Message::WindowResized(_))
+    {
+        app.toast = None;
+    }
     match message
     {
         Message::WindowResized(size) =>
         {
-            app.window_size = size;
-            iced::Task::none()
+            let previous = std::mem::replace(&mut app.window_size, size);
+            #[cfg(target_arch = "wasm32")]
+            {
+                crate::keyboard::adjust(previous, size)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let _ = previous;
+                iced::Task::none()
+            }
         },
+        Message::TabFocus(true) => iced::widget::operation::focus_previous(),
+        Message::TabFocus(false) => iced::widget::operation::focus_next(),
         Message::BootChecked(result) => on_boot_checked(app, result),
         Message::ToggleLang =>
         {
@@ -187,6 +250,7 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
                 &app.library.items,
                 crate::platform::today(),
             );
+            app.plan_form.return_home = true;
             app.route = Nav::PlanForm;
             iced::Task::none()
         },
@@ -317,8 +381,11 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
             }
             iced::Task::batch(tasks)
         },
-        Nav::Record => iced::Task::none(),
-        Nav::ExerciseForm => iced::Task::none(),
+        Nav::Record | Nav::ExerciseForm =>
+        {
+            app.route = nav;
+            iced::Task::none()
+        },
         Nav::ExerciseStats => iced::Task::none(),
         Nav::PhaseForm => iced::Task::none(),
         Nav::Templates =>
@@ -368,10 +435,10 @@ pub fn open_record(app: &mut App, plan_id: i64, item_id: i64) -> iced::Task<Mess
         .data
         .as_ref()
         .and_then(|today| today.plan.as_ref())
-        .and_then(|plan| plan.items.iter().find(|item| item.id == item_id).cloned());
+        .and_then(|plan| plan.items.iter().find(|item| item.id == item_id));
     if let Some(item) = item
     {
-        app.record = crate::pages::record::State::from_item(app, plan_id, &item);
+        app.record = crate::pages::record::State::from_item(app, plan_id, item);
         app.record.plan_note = app
             .today
             .data
@@ -406,7 +473,7 @@ pub fn open_day(app: &mut App, date: String) -> iced::Task<Message>
 
 pub fn open_stats(app: &mut App, id: i64, name: String) -> iced::Task<Message>
 {
-    app.stats = crate::pages::stats::State::new(id, name);
+    app.stats = crate::pages::stats::State::new(id, name, app.route);
     app.route = Nav::ExerciseStats;
     crate::pages::stats::update(app, crate::pages::stats::Message::Refresh)
 }

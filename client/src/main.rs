@@ -2,6 +2,8 @@ mod api;
 mod app;
 mod copy;
 mod i18n;
+mod icon;
+mod keyboard;
 mod model;
 mod pages;
 mod platform;
@@ -15,7 +17,6 @@ fn window_settings() -> iced::window::Settings
     {
         iced::window::Settings {
             size: iced::Size::new(430.0, 900.0),
-            min_size: Some(iced::Size::new(320.0, 520.0)),
             platform_specific: iced::window::settings::PlatformSpecific {
                 target: Some("iced".to_string()),
             },
@@ -40,8 +41,9 @@ fn run() -> iced::Result
         .theme(iced::Theme::Dark)
         .default_font(style::regular())
         .font(include_bytes!("../assets/Carlito-Regular.ttf").as_slice())
+        .font(include_bytes!("../assets/TrainSans-Bold.ttf").as_slice())
         .font(include_bytes!("../assets/DroidSansFallbackFull.ttf").as_slice())
-        .antialiasing(true)
+        .antialiasing(!cfg!(target_arch = "wasm32"))
         .window(window_settings())
         .run()
 }

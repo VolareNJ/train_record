@@ -229,10 +229,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .color(crate::style::MUTED),
         crate::ui::text_field(
             common.name,
-            "A 分化",
+            text.name_hint,
             &state.name,
             |value| crate::app::Message::TemplateForm(Message::Name(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
         crate::ui::pick_field(
             text.filter,
@@ -251,7 +251,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     {
         content = content.push(crate::ui::muted(text.no_items));
     }
-    let mut groups: Vec<(String, Vec<(usize, &crate::model::Exercise)>)> = Vec::new();
+    let mut groups: Vec<(&str, Vec<(usize, &crate::model::Exercise)>)> = Vec::new();
     for (index, exercise_id) in state.selected.iter().enumerate()
     {
         let Some(exercise) = state
@@ -267,69 +267,41 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .find(|(part, _)| *part == exercise.body_part)
         {
             Some((_, rows)) => rows.push((index, exercise)),
-            None => groups.push((exercise.body_part.clone(), vec![(index, exercise)])),
+            None => groups.push((&exercise.body_part, vec![(index, exercise)])),
         }
     }
     groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
     for (part, rows) in groups
     {
         content = content.push(crate::ui::section_title(crate::i18n::part_label(
-            app.lang, &part,
+            app.lang, part,
         )));
         for (index, exercise) in rows
         {
-            content = content.push(
-                iced::widget::row![
-                    iced::widget::text(exercise.name.as_str())
-                        .size(15)
-                        .color(crate::style::TEXT)
-                        .width(iced::Length::Fill),
-                    crate::ui::ghost_button(
-                        text.move_up,
-                        crate::app::Message::TemplateForm(Message::MoveUp(index)),
-                    ),
-                    crate::ui::ghost_button(
-                        text.move_down,
-                        crate::app::Message::TemplateForm(Message::MoveDown(index)),
-                    ),
-                    crate::ui::ghost_button(
-                        common.remove,
-                        crate::app::Message::TemplateForm(Message::Remove(index)),
-                    ),
+            content = content.push(crate::ui::card(
+                iced::widget::column![
+                    crate::ui::navigation::title(&exercise.name, 16),
+                    crate::ui::action_row([
+                        crate::ui::ghost_button(
+                            text.move_up,
+                            crate::app::Message::TemplateForm(Message::MoveUp(index)),
+                        ),
+                        crate::ui::ghost_button(
+                            text.move_down,
+                            crate::app::Message::TemplateForm(Message::MoveDown(index)),
+                        ),
+                        crate::ui::ghost_button(
+                            common.remove,
+                            crate::app::Message::TemplateForm(Message::Remove(index)),
+                        ),
+                    ]),
                 ]
-                .spacing(4)
-                .align_y(iced::Alignment::Center),
-            );
+                .spacing(6),
+            ));
         }
     }
 
-    if let Some(error) = &state.error
-    {
-        content = content.push(
-            iced::widget::text(error.as_str())
-                .size(13)
-                .color(crate::style::DANGER),
-        );
-    }
-    content = content.push(crate::ui::primary_button_enabled(
-        if state.saving
-        {
-            common.saving
-        }
-        else
-        {
-            common.save
-        },
-        if state.saving
-        {
-            None
-        }
-        else
-        {
-            Some(crate::app::Message::TemplateForm(Message::Save))
-        },
-    ));
-    crate::ui::detail_page(
+    crate::ui::form_page(
         app,
         if state.id.is_some()
         {
@@ -341,5 +313,18 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         },
         crate::app::Nav::Templates,
         content.into(),
+        crate::ui::form_action(
+            if state.saving
+            {
+                common.saving
+            }
+            else
+            {
+                common.save
+            },
+            state.saving,
+            state.error.as_deref(),
+            crate::app::Message::TemplateForm(Message::Save),
+        ),
     )
 }

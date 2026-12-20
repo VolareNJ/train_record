@@ -10,11 +10,13 @@ pub struct Text
     pub templates: &'static str,
     pub plans: &'static str,
     pub empty: &'static str,
+    pub name_hint: &'static str,
     pub create_title: &'static str,
     pub edit_title: &'static str,
     pub start_date: &'static str,
     pub archive_confirm: &'static str,
     pub archived_hint: &'static str,
+    pub start_training: &'static str,
     pub start_hint: &'static str,
 }
 
@@ -23,6 +25,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
     match lang
     {
         crate::i18n::Lang::Zh => Text {
+            name_hint: "增肌期",
             title: "训练阶段",
             new_phase: "新建阶段",
             active: "进行中",
@@ -31,15 +34,17 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             unarchive: "启用",
             templates: "模板",
             plans: "计划",
-            empty: "还没有阶段，先建一个开始训练",
+            empty: "尚无训练阶段",
+            start_training: "先定阶段，再按日期安排训练。",
             create_title: "新建阶段",
             edit_title: "编辑阶段",
             start_date: "开始日期",
             archive_confirm: "归档后本阶段只读，确定？",
             archived_hint: "已归档阶段只读，可查看历史",
-            start_hint: "格式 YYYY-MM-DD，留空表示未设置",
+            start_hint: "YYYY-MM-DD，可留空",
         },
         crate::i18n::Lang::En => Text {
+            name_hint: "Muscle gain",
             title: "Phases",
             new_phase: "New phase",
             active: "Active",
@@ -48,13 +53,14 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             unarchive: "Reactivate",
             templates: "Templates",
             plans: "Plans",
-            empty: "No phase yet; create one to start training",
+            empty: "No phases yet",
+            start_training: "Create a phase to schedule your workouts.",
             create_title: "New phase",
             edit_title: "Edit phase",
             start_date: "Start date",
             archive_confirm: "Archived phases are read-only. Continue?",
             archived_hint: "Archived phases are read-only; history stays available",
-            start_hint: "Format YYYY-MM-DD; leave empty for unset",
+            start_hint: "YYYY-MM-DD (optional)",
         },
     }
 }

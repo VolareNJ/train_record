@@ -27,8 +27,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
     match lang
     {
         crate::i18n::Lang::Zh => Text {
-            body_weight: "体重",
-            body_weight_hint: "自重动作换算使用；留空表示清除",
+            body_weight: "体重 (kg)",
+            body_weight_hint: "自重换算用，留空可清除",
             version: "客户端版本",
             admin_tools: "管理工具",
             users: "用户管理",
@@ -48,8 +48,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             current_phase: "当前阶段",
         },
         crate::i18n::Lang::En => Text {
-            body_weight: "Body weight",
-            body_weight_hint: "Used by assistance mode; leave empty to clear",
+            body_weight: "Body weight (kg)",
+            body_weight_hint: "Leave blank to clear",
             version: "Client version",
             admin_tools: "Admin tools",
             users: "Users",

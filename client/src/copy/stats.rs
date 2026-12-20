@@ -11,6 +11,7 @@ pub struct Text
     pub weight_line: &'static str,
     pub one_rm_line: &'static str,
     pub two_rm_line: &'static str,
+    pub no_recent: &'static str,
     pub chart_hint: &'static str,
 }
 
@@ -29,7 +30,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             weight_line: "实际重量",
             one_rm_line: "1RM",
             two_rm_line: "2RM",
-            chart_hint: "最近 180 天",
+            chart_hint: "近 180 天 · kg",
+            no_recent: "近 180 天无训练记录",
         },
         crate::i18n::Lang::En => Text {
             best: "Best 1RM",
@@ -42,7 +44,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             weight_line: "Weight",
             one_rm_line: "1RM",
             two_rm_line: "2RM",
-            chart_hint: "Last 180 days",
+            chart_hint: "Last 180 days · kg",
+            no_recent: "No records in the last 180 days",
         },
     }
 }

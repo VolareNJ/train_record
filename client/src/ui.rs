@@ -1,20 +1,22 @@
+pub mod calendar;
+pub mod navigation;
+
 pub type El<'a> = iced::Element<'a, crate::app::Message>;
 
-fn horizontal_divider<'a>() -> El<'a>
+pub const PAGE_SCROLL: &str = "page-scroll";
+
+pub fn horizontal_divider<'a>() -> El<'a>
 {
     iced::widget::container(iced::widget::space())
         .width(iced::Length::Fill)
         .height(1)
-        .style(|_| iced::widget::container::Style {
-            background: Some(iced::Background::Color(crate::style::BORDER_SOFT)),
-            ..iced::widget::container::Style::default()
-        })
+        .style(|_| iced::widget::container::background(crate::style::BORDER_SOFT))
         .into()
 }
 
 pub fn home_page<'a>(app: &'a crate::app::App, title: &'a str, content: El<'a>) -> El<'a>
 {
-    page_shell(app, title, None, content, true)
+    page_shell(app, title, None, content, None)
 }
 
 pub fn detail_page<'a>(
@@ -24,7 +26,32 @@ pub fn detail_page<'a>(
     content: El<'a>,
 ) -> El<'a>
 {
-    page_shell(app, title, Some(back), content, false)
+    page_shell(app, title, Some(back), content, None)
+}
+
+pub fn form_page<'a>(
+    app: &'a crate::app::App,
+    title: &'a str,
+    back: crate::app::Nav,
+    content: El<'a>,
+    action: El<'a>,
+) -> El<'a>
+{
+    page_shell(app, title, Some(back), content, Some(action))
+}
+
+pub fn scroll<'a>(content: impl Into<El<'a>>) -> iced::widget::Scrollable<'a, crate::app::Message>
+{
+    iced::widget::scrollable(content)
+        .id(PAGE_SCROLL)
+        .direction(iced::widget::scrollable::Direction::Vertical(
+            iced::widget::scrollable::Scrollbar::new()
+                .width(6)
+                .scroller_width(4),
+        ))
+        .height(iced::Length::Fill)
+        .width(iced::Length::Fill)
+        .style(crate::style::scrollable)
 }
 
 fn page_shell<'a>(
@@ -32,272 +59,175 @@ fn page_shell<'a>(
     title: &'a str,
     back: Option<crate::app::Nav>,
     content: El<'a>,
-    with_nav: bool,
+    action: Option<El<'a>>,
 ) -> El<'a>
 {
-    let top = top_bar(app, title, back);
-    let compact = app.is_compact();
-    let body = iced::widget::scrollable(
-        iced::widget::container(
-            iced::widget::container(content)
-                .width(iced::Length::Fill)
-                .max_width(760.0)
-                .padding(iced::Padding {
-                    top: if compact { 14.0 } else { 22.0 },
-                    right: if compact { 14.0 } else { 24.0 },
-                    bottom: if compact { 22.0 } else { 30.0 },
-                    left: if compact { 14.0 } else { 24.0 },
-                }),
-        )
-        .width(iced::Length::Fill)
-        .center_x(iced::Length::Fill),
-    )
-    .height(iced::Length::Fill)
-    .style(crate::style::scrollable);
-
-    let mut root = iced::widget::column![top, horizontal_divider()];
-    root = root.push(body);
-    if with_nav
+    let wide = app.is_wide();
+    let two_columns = matches!(
+        app.route,
+        crate::app::Nav::Home(_)
+            | crate::app::Nav::Plans
+            | crate::app::Nav::Record
+            | crate::app::Nav::ExerciseStats
+    );
+    let max_width = if wide && two_columns { 1080 } else { 720 };
+    let header = centered(
+        iced::widget::container(navigation::header(app, title, back)).max_width(max_width),
+    );
+    let mut main = iced::widget::column![]
+        .spacing(20)
+        .width(iced::Length::Fill);
+    if wide && back.is_none()
     {
-        root = root.push(bottom_nav(app));
+        main = main.push(navigation::title(title, 28));
     }
-    let page: El<'a> = iced::widget::container(root)
+    let main = main
+        .push(content)
+        .padding([if wide { 28 } else { 16 }, app.gutter()])
+        .max_width(max_width);
+    let mut root = iced::widget::column![header, horizontal_divider(), scroll(centered(main)),];
+    if let Some(message) = app.toast.as_deref()
+    {
+        root = root.push(centered(
+            iced::widget::container(
+                iced::widget::text(message)
+                    .size(14)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            )
+            .max_width(480)
+            .padding([10, 16])
+            .style(crate::style::toast),
+        ));
+    }
+    if let Some(action) = action
+    {
+        root = root.push(horizontal_divider()).push(centered(
+            iced::widget::container(action)
+                .max_width(580)
+                .width(iced::Length::Fill)
+                .padding([
+                    if app.window_size.height < 460.0
+                    {
+                        5
+                    }
+                    else
+                    {
+                        10
+                    },
+                    app.gutter(),
+                ]),
+        ));
+    }
+    else if back.is_none() && !wide
+    {
+        root = root.push(horizontal_divider()).push(navigation::tabs(app));
+    }
+    iced::widget::container(root)
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)
         .style(crate::style::app_background)
-        .into();
-    with_toast(page, app.toast.as_deref())
+        .into()
 }
 
-fn with_toast<'a>(page: El<'a>, toast: Option<&'a str>) -> El<'a>
+pub fn split<'a>(
+    app: &crate::app::App,
+    first: impl Into<El<'a>>,
+    second: impl Into<El<'a>>,
+) -> El<'a>
 {
-    match toast
+    if app.is_wide()
     {
-        Some(message) =>
-        {
-            let overlay: El<'a> = iced::widget::container(
-                iced::widget::container(
-                    iced::widget::text(message)
-                        .size(13)
-                        .color(crate::style::TEXT),
-                )
-                .padding([10, 16])
-                .max_width(460.0)
-                .style(crate::style::toast),
-            )
-            .width(iced::Length::Fill)
-            .height(iced::Length::Fill)
-            .center_x(iced::Length::Fill)
-            .padding(iced::Padding {
-                top: 64.0,
-                right: 16.0,
-                bottom: 0.0,
-                left: 16.0,
-            })
-            .into();
-            iced::widget::stack(vec![page, overlay]).into()
-        },
-        None => page,
-    }
-}
-
-fn top_bar<'a>(app: &'a crate::app::App, title: &'a str, back: Option<crate::app::Nav>) -> El<'a>
-{
-    let common = crate::copy::common(app.lang);
-    let mut row = iced::widget::row![]
-        .width(iced::Length::Fill)
-        .spacing(8)
-        .align_y(iced::Alignment::Center);
-    if let Some(nav) = back
-    {
-        row = row.push(
-            iced::widget::button(iced::widget::text("←").size(19).color(crate::style::TEXT))
-                .width(38)
-                .height(38)
-                .padding(0)
-                .style(crate::style::pill_button)
-                .on_press(crate::app::Message::Nav(nav)),
-        );
-    }
-    row = row
-        .push(
-            iced::widget::text(title)
-                .font(crate::style::bold())
-                .size(20)
-                .color(crate::style::TEXT),
-        )
-        .push(iced::widget::space().width(iced::Length::Fill))
-        .push(
-            iced::widget::button(
-                iced::widget::text(common.lang_switch)
-                    .size(11)
-                    .font(crate::style::medium())
-                    .color(crate::style::MUTED),
-            )
-            .padding([6, 10])
-            .style(crate::style::pill_button)
-            .on_press(crate::app::Message::ToggleLang),
-        );
-    let header = iced::widget::container(
-        iced::widget::container(row.padding(iced::Padding {
-            top: 8.0,
-            right: 14.0,
-            bottom: 8.0,
-            left: 14.0,
-        }))
-        .width(iced::Length::Fill)
-        .max_width(740.0),
-    )
-    .width(iced::Length::Fill)
-    .center_x(iced::Length::Fill);
-    header.into()
-}
-
-fn bottom_nav<'a>(app: &'a crate::app::App) -> El<'a>
-{
-    let common = crate::copy::common(app.lang);
-    let tabs = [
-        (common.today, crate::app::Tab::Today),
-        (common.training, crate::app::Tab::Training),
-        (common.history, crate::app::Tab::History),
-        (common.library, crate::app::Tab::Library),
-        (common.settings, crate::app::Tab::Settings),
-    ];
-    let mut row = iced::widget::row![].spacing(4).padding(iced::Padding {
-        top: 7.0,
-        right: 8.0,
-        bottom: 9.0,
-        left: 8.0,
-    });
-    for (label, tab) in tabs
-    {
-        let active = app.tab == tab;
-        let indicator = iced::widget::container(iced::widget::space())
-            .width(18)
-            .height(3)
-            .style(move |_| iced::widget::container::Style {
-                background: Some(iced::Background::Color(
-                    if active
-                    {
-                        crate::style::PRIMARY
-                    }
-                    else
-                    {
-                        iced::Color::TRANSPARENT
-                    },
-                )),
-                border: iced::Border {
-                    radius: 2.0.into(),
-                    ..iced::Border::default()
-                },
-                ..iced::widget::container::Style::default()
-            });
-        let content = iced::widget::column![
-            indicator,
-            iced::widget::text(label)
-                .size(12)
-                .font(
-                    if active
-                    {
-                        crate::style::bold()
-                    }
-                    else
-                    {
-                        crate::style::regular()
-                    }
-                )
-                .color(
-                    if active
-                    {
-                        crate::style::PRIMARY_LIGHT
-                    }
-                    else
-                    {
-                        crate::style::MUTED
-                    }
-                ),
+        iced::widget::row![
+            iced::widget::container(first).width(iced::Length::FillPortion(5)),
+            iced::widget::container(second).width(iced::Length::FillPortion(6)),
         ]
-        .spacing(4)
-        .align_x(iced::Alignment::Center);
-        row = row.push(
-            iced::widget::button(content)
-                .width(iced::Length::FillPortion(1))
-                .height(52)
-                .padding([4, 2])
-                .style(crate::style::nav_button(active))
-                .on_press(crate::app::Message::Tab(tab)),
-        );
+        .spacing(22)
+        .into()
     }
-    let inner = iced::widget::column![horizontal_divider(), row];
-    iced::widget::container(
-        iced::widget::container(inner)
-            .width(iced::Length::Fill)
-            .max_width(740.0),
-    )
-    .width(iced::Length::Fill)
-    .center_x(iced::Length::Fill)
-    .style(|_| iced::widget::container::Style {
-        background: Some(iced::Background::Color(crate::style::SURFACE)),
-        ..iced::widget::container::Style::default()
-    })
-    .into()
+    else
+    {
+        iced::widget::column![first.into(), second.into()]
+            .spacing(16)
+            .into()
+    }
 }
 
-pub fn section_title<'a>(label: impl Into<String>) -> El<'a>
+pub fn section_title<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El<'a>
 {
-    iced::widget::row![
-        iced::widget::container(iced::widget::space())
-            .width(4)
-            .height(16)
-            .style(crate::style::section_bar),
-        iced::widget::text(label.into())
-            .font(crate::style::bold())
-            .size(15)
-            .color(crate::style::TEXT)
-            .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-    ]
-    .spacing(8)
-    .align_y(iced::Alignment::Center)
-    .into()
+    iced::widget::text(label)
+        .font(crate::style::bold())
+        .size(17)
+        .color(crate::style::TEXT)
+        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+        .into()
 }
 
-pub fn section_header_with_action<'a>(label: impl Into<String>, action: impl Into<El<'a>>)
--> El<'a>
+pub fn section_header_with_action<'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    action: impl Into<El<'a>>,
+) -> El<'a>
 {
     iced::widget::row![
-        section_title(label),
-        iced::widget::space().width(iced::Length::Fill),
+        iced::widget::container(section_title(label)).width(iced::Length::Fill),
         action.into(),
     ]
+    .spacing(8)
     .width(iced::Length::Fill)
     .align_y(iced::Alignment::Center)
     .into()
 }
 
-pub fn group_label<'a>(label: impl Into<String>) -> El<'a>
+pub fn group_label<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El<'a>
 {
     iced::widget::row![
-        iced::widget::container(iced::widget::space())
-            .width(3)
-            .height(13)
-            .style(crate::style::section_bar),
-        iced::widget::text(label.into())
-            .size(13)
-            .font(crate::style::medium())
-            .color(crate::style::PRIMARY_LIGHT),
+        iced::widget::text(label)
+            .font(crate::style::bold())
+            .size(14)
+            .color(crate::style::PRIMARY),
+        horizontal_divider(),
     ]
-    .spacing(7)
+    .spacing(12)
     .align_y(iced::Alignment::Center)
     .into()
 }
 
-pub fn muted<'a>(label: impl Into<String>) -> El<'a>
+pub fn muted<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El<'a>
 {
-    iced::widget::text(label.into())
-        .size(12)
+    iced::widget::text(label)
+        .size(13)
         .color(crate::style::MUTED)
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         .into()
+}
+
+pub fn notes<'a>(
+    common: &crate::copy::Common,
+    feeling: &'a str,
+    strategy: &'a str,
+    key_points: &'a str,
+) -> impl Iterator<Item = El<'a>> + use<'a>
+{
+    [
+        (common.feeling, feeling, crate::style::TEXT),
+        (common.strategy, strategy, crate::style::WARN),
+        (common.key_points, key_points, crate::style::MUTED),
+    ]
+    .into_iter()
+    .filter(|(_, value, _)| !value.trim().is_empty())
+    .map(|(label, value, color)| {
+        iced::widget::row![
+            iced::widget::text(label)
+                .size(14)
+                .color(crate::style::SUBTLE),
+            iced::widget::text(value)
+                .size(14)
+                .color(color)
+                .width(iced::Length::Fill)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+        ]
+        .spacing(8)
+        .into()
+    })
 }
 
 pub fn card<'a>(content: impl Into<El<'a>>) -> El<'a>
@@ -336,50 +266,25 @@ pub fn inset_card<'a>(content: impl Into<El<'a>>) -> El<'a>
         .into()
 }
 
-/// 把一组按钮排成等宽列，并在每列内居中。
-pub fn action_row<'a>(buttons: impl IntoIterator<Item = El<'a>>) -> El<'a>
+pub fn action_row<'a>(
+    buttons: impl IntoIterator<Item = El<'a>, IntoIter: ExactSizeIterator>,
+) -> El<'a>
 {
-    let mut row = iced::widget::row![]
-        .width(iced::Length::Fill)
+    let buttons = buttons.into_iter();
+    let columns = buttons.len();
+    iced::widget::grid(buttons)
+        .columns(columns)
+        .height(iced::Length::Shrink)
         .spacing(8)
-        .align_y(iced::Alignment::Center);
-    for button in buttons
-    {
-        row = row.push(
-            iced::widget::container(button)
-                .width(iced::Length::FillPortion(1))
-                .center_x(iced::Length::Fill),
-        );
-    }
-    row.into()
+        .into()
 }
 
-/// 窄屏纵向堆叠，宽屏并排；用于表单的多列输入行。
-pub fn field_row<'a>(app: &crate::app::App, fields: Vec<El<'a>>) -> El<'a>
+pub fn cards<'a>(app: &crate::app::App) -> iced::widget::Grid<'a, crate::app::Message>
 {
-    if app.is_narrow()
-    {
-        let mut column = iced::widget::column![]
-            .spacing(12)
-            .width(iced::Length::Fill);
-        for field in fields
-        {
-            column = column.push(field);
-        }
-        column.into()
-    }
-    else
-    {
-        let mut row = iced::widget::row![]
-            .spacing(12)
-            .width(iced::Length::Fill)
-            .align_y(iced::Alignment::Start);
-        for field in fields
-        {
-            row = row.push(iced::widget::container(field).width(iced::Length::FillPortion(1)));
-        }
-        row.into()
-    }
+    iced::widget::Grid::new()
+        .columns(if app.is_wide() { 2 } else { 1 })
+        .height(iced::Length::Shrink)
+        .spacing(14)
 }
 
 pub fn centered<'a>(content: impl Into<El<'a>>) -> El<'a>
@@ -399,11 +304,13 @@ pub fn primary_button_enabled<'a>(label: &'a str, message: Option<crate::app::Me
 {
     iced::widget::button(
         iced::widget::text(label)
-            .size(15)
+            .size(16)
+            .width(iced::Length::Fill)
+            .height(50)
+            .center()
             .font(crate::style::bold()),
     )
     .width(iced::Length::Fill)
-    .height(48)
     .padding([0, 16])
     .style(crate::style::primary_button)
     .on_press_maybe(message)
@@ -412,9 +319,8 @@ pub fn primary_button_enabled<'a>(label: &'a str, message: Option<crate::app::Me
 
 pub fn secondary_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
-    iced::widget::button(iced::widget::text(label).size(13))
-        .height(38)
-        .padding([0, 14])
+    iced::widget::button(iced::widget::text(label).size(14).height(44).center())
+        .padding([0, 10])
         .style(crate::style::secondary_button)
         .on_press(message)
         .into()
@@ -422,20 +328,24 @@ pub fn secondary_button<'a>(label: &'a str, message: crate::app::Message) -> El<
 
 pub fn wide_secondary_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
-    iced::widget::button(iced::widget::text(label).size(14))
-        .width(iced::Length::Fill)
-        .height(44)
-        .padding([0, 14])
-        .style(crate::style::secondary_button)
-        .on_press(message)
-        .into()
+    iced::widget::button(
+        iced::widget::text(label)
+            .size(15)
+            .width(iced::Length::Fill)
+            .height(46)
+            .center(),
+    )
+    .width(iced::Length::Fill)
+    .padding([0, 10])
+    .style(crate::style::secondary_button)
+    .on_press(message)
+    .into()
 }
 
 pub fn danger_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
-    iced::widget::button(iced::widget::text(label).size(13))
-        .height(38)
-        .padding([0, 14])
+    iced::widget::button(iced::widget::text(label).size(14).height(44).center())
+        .padding([0, 10])
         .style(crate::style::danger_button)
         .on_press(message)
         .into()
@@ -443,9 +353,8 @@ pub fn danger_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 
 pub fn danger_outline_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
-    iced::widget::button(iced::widget::text(label).size(13))
-        .height(38)
-        .padding([0, 14])
+    iced::widget::button(iced::widget::text(label).size(14).height(44).center())
+        .padding([0, 10])
         .style(crate::style::danger_outline_button)
         .on_press(message)
         .into()
@@ -453,19 +362,18 @@ pub fn danger_outline_button<'a>(label: &'a str, message: crate::app::Message) -
 
 pub fn ghost_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
-    iced::widget::button(iced::widget::text(label).size(12))
-        .height(34)
-        .padding([0, 11])
+    iced::widget::button(iced::widget::text(label).size(14).height(44).center())
+        .padding([0, 8])
         .style(crate::style::ghost_button)
         .on_press(message)
         .into()
 }
 
-pub fn badge<'a>(label: impl Into<String>, color: iced::Color) -> El<'a>
+pub fn badge<'a>(label: impl iced::widget::text::IntoFragment<'a>, color: iced::Color) -> El<'a>
 {
     iced::widget::container(
-        iced::widget::text(label.into())
-            .size(11)
+        iced::widget::text(label)
+            .size(13)
             .font(crate::style::medium())
             .color(color),
     )
@@ -479,20 +387,20 @@ pub fn text_field<'a>(
     placeholder: &'a str,
     value: &'a str,
     on_input: impl Fn(String) -> crate::app::Message + 'a,
-    secure: bool,
+    kind: crate::keyboard::Kind,
 ) -> iced::widget::Column<'a, crate::app::Message>
 {
     iced::widget::column![
         iced::widget::text(label)
-            .size(12)
+            .size(14)
             .color(crate::style::MUTED),
         iced::widget::text_input(placeholder, value)
             .on_input(on_input)
-            .secure(secure)
-            .padding([11, 13])
-            .size(15)
+            .secure(kind == crate::keyboard::Kind::Password)
+            .padding([13, 14])
+            .size(16)
             .font(crate::style::regular())
-            .style(crate::style::text_input),
+            .style(crate::keyboard::appearance(kind)),
     ]
     .spacing(6)
 }
@@ -506,13 +414,13 @@ pub fn pick_field<'a>(
 {
     iced::widget::column![
         iced::widget::text(label)
-            .size(12)
+            .size(14)
             .color(crate::style::MUTED),
         iced::widget::pick_list(options, selected, on_select)
             .placeholder(label)
             .width(iced::Length::Fill)
-            .padding([10, 13])
-            .text_size(15)
+            .padding([13, 14])
+            .text_size(16)
             .font(crate::style::regular())
             .style(crate::style::pick_list)
             .menu_style(crate::style::pick_menu),
@@ -530,21 +438,31 @@ pub fn checkbox_field<'a>(
     iced::widget::checkbox(value)
         .label(label)
         .on_toggle(on_toggle)
-        .size(20)
-        .text_size(14)
+        .size(23)
+        .spacing(10)
+        .text_size(15)
+        .text_line_height(iced::Pixels(44.0))
+        .style(crate::style::checkbox)
+        .text_wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         .font(crate::style::regular())
         .into()
 }
 
-pub fn stat_line<'a>(label: impl Into<String>, value: impl Into<String>) -> El<'a>
+pub fn stat_line<'a>(
+    label: impl iced::widget::text::IntoFragment<'a>,
+    value: impl iced::widget::text::IntoFragment<'a>,
+) -> El<'a>
 {
     iced::widget::row![
-        iced::widget::text(label.into())
-            .size(12)
+        iced::widget::text(label)
+            .size(13)
             .color(crate::style::MUTED)
             .width(iced::Length::Fill),
-        iced::widget::text(value.into())
-            .size(13)
+        iced::widget::text(value)
+            .size(14)
+            .width(iced::Length::FillPortion(2))
+            .align_x(iced::Alignment::End)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .font(crate::style::medium())
             .color(crate::style::TEXT),
     ]
@@ -554,18 +472,18 @@ pub fn stat_line<'a>(label: impl Into<String>, value: impl Into<String>) -> El<'
 }
 
 pub fn metric_tile<'a>(
-    label: impl Into<String>,
-    value: impl Into<String>,
+    label: impl iced::widget::text::IntoFragment<'a>,
+    value: impl iced::widget::text::IntoFragment<'a>,
     color: iced::Color,
 ) -> El<'a>
 {
     iced::widget::container(
         iced::widget::column![
-            iced::widget::text(label.into())
-                .size(11)
+            iced::widget::text(label)
+                .size(13)
                 .color(crate::style::MUTED),
-            iced::widget::text(value.into())
-                .size(18)
+            iced::widget::text(value)
+                .size(21)
                 .font(crate::style::bold())
                 .color(color),
         ]
@@ -606,7 +524,7 @@ pub fn error_card<'a>(lang: crate::i18n::Lang, message: &'a str, retry: Option<E
             .font(crate::style::bold())
             .color(crate::style::DANGER),
         iced::widget::text(message)
-            .size(12)
+            .size(13)
             .color(crate::style::MUTED)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
     ]
@@ -622,11 +540,11 @@ pub fn error_card<'a>(lang: crate::i18n::Lang, message: &'a str, retry: Option<E
         .into()
 }
 
-pub fn loading<'a>(label: impl Into<String>) -> El<'a>
+pub fn loading<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El<'a>
 {
     iced::widget::container(
-        iced::widget::text(label.into())
-            .size(13)
+        iced::widget::text(label)
+            .size(14)
             .color(crate::style::MUTED),
     )
     .width(iced::Length::Fill)
@@ -638,4 +556,79 @@ pub fn loading<'a>(label: impl Into<String>) -> El<'a>
 pub fn gap<'a>(height: f32) -> El<'a>
 {
     iced::widget::space().height(height).into()
+}
+
+pub fn welcome<'a>(app: &crate::app::App, title: &'a str, hint: &'a str, action: El<'a>) -> El<'a>
+{
+    centered(
+        iced::widget::column![
+            crate::icon::dumbbell(if app.is_compact() { 164.0 } else { 228.0 }),
+            iced::widget::text(title)
+                .size(21)
+                .font(crate::style::bold())
+                .center(),
+            iced::widget::text(hint)
+                .size(15)
+                .color(crate::style::MUTED)
+                .center(),
+            gap(5.0),
+            action,
+        ]
+        .width(iced::Length::Fill)
+        .max_width(400)
+        .align_x(iced::Alignment::Center)
+        .spacing(12)
+        .padding([16, 12]),
+    )
+}
+
+pub fn create_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
+{
+    iced::widget::button(
+        iced::widget::container(
+            iced::widget::row![
+                crate::icon::Icon::Plus.draw(19, crate::style::INK),
+                iced::widget::text(label)
+                    .size(15)
+                    .font(crate::style::bold()),
+            ]
+            .align_y(iced::Alignment::Center)
+            .spacing(7),
+        )
+        .center_x(iced::Length::Fill)
+        .center_y(48),
+    )
+    .width(iced::Length::Fill)
+    .padding(0)
+    .style(crate::style::primary_button)
+    .on_press(message)
+    .into()
+}
+
+pub fn form_action<'a>(
+    label: &'a str,
+    saving: bool,
+    error: Option<&'a str>,
+    message: crate::app::Message,
+) -> El<'a>
+{
+    let mut footer = iced::widget::column![].spacing(6);
+    if let Some(error) = error
+    {
+        footer = footer.push(
+            iced::widget::container(
+                iced::widget::scrollable(
+                    iced::widget::text(error)
+                        .size(14)
+                        .color(crate::style::DANGER)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+                )
+                .height(iced::Length::Shrink),
+            )
+            .max_height(56),
+        );
+    }
+    footer
+        .push(primary_button_enabled(label, (!saving).then_some(message)))
+        .into()
 }

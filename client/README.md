@@ -56,23 +56,16 @@ Cookie 与 Bearer 认证均可用。
 3. 刷新页面后浏览器 Cookie 维持登录态；原生开发版把 token 存到
    `~/.config/train_record_client/token`。
 
-## 手机适配
+## 布局与输入
 
-- `index.html` 设 viewport、禁用缩放、`viewport-fit=cover`，canvas 铺满全屏。
-- 单列布局，内容最大宽度 640，底部四栏导航（今日 / 历史 / 动作 / 我的）。
-- 输入框与按钮高度按触屏设定；滚动容器占满剩余高度。
-- 内嵌 Carlito（拉丁）与 Droid Sans Fallback（中日韩）两套字体；
-  iced 在 WebAssembly 下不读取浏览器系统字体，故必须内嵌。
-- 默认深色主题，主色 `#4d8dff`。
-- 手机软键盘：winit 0.30 的 Web 后端不支持 IME / 软键盘，
-  `index.html` 用一个隐藏 input 接收触摸输入并转发 keydown 给 canvas。
-  修改输入相关逻辑时要同时检查这一段。
+- 视口宽度未及 `840px`，正文依次纵排，页底设今日、训练、历史、动作、我的五项。宽度达 `840px`，导航移至页首，今日概览、训练记录、月历与趋势页分栏显示。
+- 视口不足 `360px` 时，左右各留 `12px`。高度不足 `460px` 时，底栏仅留文字。表单正文可滚动，保存键与校验提示常驻页底。
+- `index.html` 依 `visualViewport` 调整画布高度，以 `safe-area-inset-*` 避开屏幕边缘。手指滑动时滚动正文，轻触时操作控件。
+- 触屏输入经隐藏输入框转交 iced。输入类型见 `src/keyboard.rs`，组数与次数用整数键盘，重量用小数键盘。校验时须兼顾中文输入法、退格、回车、横竖屏切换及软键盘收放。
+- 主色为 `#c3f45b`，底色为 `#0e1011`。字体与图标见 [资源说明](assets/README.md)。
 
 ## 离线与体积
 
-- 字体使 WASM 约 10MB；首次加载后由浏览器缓存。
-- `--release` 构建默认开启 `wasm-opt`（trunk 自动下载）。
-- WASM 更新后若文件名哈希没变，务必同步提升 `server/sw.js` 的 `CACHE`
-  版本号：Service Worker 对 `/static/` 是 cache-first，否则浏览器会继续用旧 WASM。
-- 若需减小体积，可用 `pyftsubset` 按实际用字裁剪
-  `assets/DroidSansFallbackFull.ttf`；用户可输入任意中文名，裁剪范围需留足。
+- `trunk build --release` 默认启用 `wasm-opt`。当前 WASM 未压缩时约十三兆字节。
+- `server/sw.js` 对 `/static/app/` 与 `/static/app/index.html` 优先取网络响应，离线时读取缓存。带哈希之 JS 与 WASM 静态资源优先读缓存。
+- 更换同名静态资源时，须同步更新 `server/sw.js` 中之 `CACHE` 版本。部署时将新 `sw.js` 与后端程序置于同一目录。

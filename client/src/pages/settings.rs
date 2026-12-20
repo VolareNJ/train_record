@@ -28,7 +28,7 @@ pub enum Message
     BodyWeight(String),
     Save,
     Saved(Result<crate::model::User, crate::api::ApiError>),
-    Language(String),
+    Language(&'static str),
     LogoutConfirm,
     LogoutCancel,
     Logout,
@@ -179,10 +179,12 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .unwrap_or(common.unknown)
             )
             .size(22)
+            .width(iced::Length::Fill)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .font(crate::style::bold())
             .color(crate::style::TEXT),
             iced::widget::text(format!("ID {}", user.map(|user| user.id).unwrap_or(0)))
-                .size(11)
+                .size(13)
                 .color(crate::style::SUBTLE),
         ]
         .spacing(8)
@@ -192,7 +194,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             text.body_weight_hint,
             &app.settings.body_weight,
             |value| crate::app::Message::Settings(Message::BodyWeight(value)),
-            false,
+            crate::keyboard::Kind::Decimal,
         ),
         crate::ui::primary_button_enabled(
             if app.settings.saving
@@ -253,15 +255,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             overview = overview.push(crate::ui::inset_card(
                 iced::widget::row![
                     iced::widget::text(text.current_phase)
-                        .size(11)
-                        .color(crate::style::SUBTLE)
-                        .width(iced::Length::Fill),
+                        .size(13)
+                        .color(crate::style::SUBTLE),
                     iced::widget::text(phase.name.as_str())
+                        .width(iced::Length::Fill)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                         .size(13)
                         .font(crate::style::bold())
                         .color(crate::style::TEXT),
                     iced::widget::text(common.days_text(phase.days))
-                        .size(11)
+                        .size(13)
                         .color(crate::style::MUTED),
                 ]
                 .spacing(8)
@@ -276,6 +279,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         content = content.push(crate::ui::error_card(app.lang, error, None));
     }
 
+    let profile = content;
+    let mut content = iced::widget::column![].spacing(14);
     let training = iced::widget::column![
         crate::ui::section_title(text.training),
         crate::ui::wide_secondary_button(
@@ -289,16 +294,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let language = iced::widget::column![
         crate::ui::section_title(common.language),
         iced::widget::pick_list(
-            vec![
-                crate::i18n::Lang::Zh.label().to_string(),
-                crate::i18n::Lang::En.label().to_string(),
-            ],
-            Some(app.lang.label().to_string()),
+            [crate::i18n::Lang::Zh.label(), crate::i18n::Lang::En.label()],
+            Some(app.lang.label()),
             |label| crate::app::Message::Settings(Message::Language(label)),
         )
         .width(iced::Length::Fill)
-        .padding([10, 13])
-        .text_size(15)
+        .padding([13, 14])
+        .text_size(16)
         .font(crate::style::regular())
         .style(crate::style::pick_list)
         .menu_style(crate::style::pick_menu),
@@ -364,5 +366,5 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         )));
     }
 
-    content.into()
+    crate::ui::split(app, profile, content)
 }

@@ -1,48 +1,57 @@
-pub const BG: iced::Color = iced::Color::from_rgb8(0x0a, 0x0e, 0x15);
-pub const SURFACE: iced::Color = iced::Color::from_rgb8(0x12, 0x19, 0x23);
-pub const SURFACE_2: iced::Color = iced::Color::from_rgb8(0x18, 0x22, 0x30);
-pub const SURFACE_3: iced::Color = iced::Color::from_rgb8(0x22, 0x30, 0x44);
-pub const BORDER: iced::Color = iced::Color::from_rgb8(0x2a, 0x38, 0x4d);
-pub const BORDER_SOFT: iced::Color = iced::Color::from_rgb8(0x1d, 0x28, 0x38);
-pub const TEXT: iced::Color = iced::Color::from_rgb8(0xee, 0xf3, 0xfb);
-pub const MUTED: iced::Color = iced::Color::from_rgb8(0x95, 0xa4, 0xb8);
-pub const SUBTLE: iced::Color = iced::Color::from_rgb8(0x6d, 0x7c, 0x91);
-pub const PRIMARY: iced::Color = iced::Color::from_rgb8(0x4c, 0x8d, 0xff);
-pub const PRIMARY_LIGHT: iced::Color = iced::Color::from_rgb8(0x7a, 0xab, 0xff);
-pub const PRIMARY_DARK: iced::Color = iced::Color::from_rgb8(0x2f, 0x6f, 0xe0);
-pub const SUCCESS: iced::Color = iced::Color::from_rgb8(0x38, 0xc9, 0x8b);
-pub const DANGER: iced::Color = iced::Color::from_rgb8(0xff, 0x6b, 0x7a);
-pub const WARN: iced::Color = iced::Color::from_rgb8(0xf5, 0xb9, 0x42);
-
-pub const FONT_NAME: &str = "Carlito";
+pub const BG: iced::Color = iced::color!(0x0e1011);
+pub const SURFACE: iced::Color = iced::color!(0x191c1d);
+pub const SURFACE_2: iced::Color = iced::color!(0x212526);
+pub const SURFACE_3: iced::Color = iced::color!(0x313638);
+pub const BORDER: iced::Color = iced::color!(0x414748);
+pub const BORDER_SOFT: iced::Color = iced::color!(0x2c3031);
+pub const TEXT: iced::Color = iced::color!(0xf4f6f3);
+pub const MUTED: iced::Color = iced::color!(0xb4bcb9);
+pub const SUBTLE: iced::Color = iced::color!(0x929c99);
+pub const PRIMARY: iced::Color = iced::color!(0xc3f45b);
+pub const PRIMARY_LIGHT: iced::Color = iced::color!(0xd1f986);
+pub const PRIMARY_DARK: iced::Color = iced::color!(0xa6d643);
+pub const INK: iced::Color = iced::color!(0x172009);
+pub const SUCCESS: iced::Color = iced::color!(0x68dfbd);
+pub const DANGER: iced::Color = iced::color!(0xff8a86);
+pub const WARN: iced::Color = iced::color!(0xffc572);
 
 pub fn regular() -> iced::Font
 {
-    iced::Font::with_name(FONT_NAME)
+    iced::Font::with_name("Carlito")
 }
 
 pub fn medium() -> iced::Font
 {
     iced::Font {
         weight: iced::font::Weight::Medium,
-        ..iced::Font::with_name(FONT_NAME)
+        ..regular()
     }
 }
 
 pub fn bold() -> iced::Font
 {
     iced::Font {
-        weight: iced::font::Weight::Semibold,
-        ..iced::Font::with_name(FONT_NAME)
+        weight: iced::font::Weight::Bold,
+        ..iced::Font::with_name("Train Sans")
     }
 }
 
-fn soft_shadow() -> iced::Shadow
+fn border(color: iced::Color, radius: f32) -> iced::Border
 {
-    iced::Shadow {
-        offset: iced::Vector::new(0.0, 4.0),
-        blur_radius: 14.0,
-        color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.22),
+    iced::Border {
+        color,
+        width: 1.0,
+        radius: radius.into(),
+    }
+}
+
+fn solid_button(background: iced::Color, text_color: iced::Color) -> iced::widget::button::Style
+{
+    iced::widget::button::Style {
+        background: Some(background.into()),
+        text_color,
+        border: iced::border::rounded(12),
+        ..Default::default()
     }
 }
 
@@ -55,30 +64,10 @@ pub fn primary_button(
     {
         iced::widget::button::Status::Hovered => PRIMARY_LIGHT,
         iced::widget::button::Status::Pressed => PRIMARY_DARK,
-        iced::widget::button::Status::Disabled => SURFACE_2,
+        iced::widget::button::Status::Disabled => return solid_button(SURFACE_3, SUBTLE),
         iced::widget::button::Status::Active => PRIMARY,
     };
-    iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: if matches!(status, iced::widget::button::Status::Disabled)
-        {
-            SUBTLE
-        }
-        else
-        {
-            iced::Color::WHITE
-        },
-        border: iced::Border {
-            radius: 12.0.into(),
-            ..iced::Border::default()
-        },
-        shadow: iced::Shadow {
-            offset: iced::Vector::new(0.0, 4.0),
-            blur_radius: 14.0,
-            color: iced::Color::from_rgba(PRIMARY.r, PRIMARY.g, PRIMARY.b, 0.28),
-        },
-        snap: true,
-    }
+    solid_button(background, INK)
 }
 
 pub fn secondary_button(
@@ -89,27 +78,13 @@ pub fn secondary_button(
     let background = match status
     {
         iced::widget::button::Status::Hovered => SURFACE_3,
-        iced::widget::button::Status::Pressed => SURFACE,
-        iced::widget::button::Status::Disabled => SURFACE,
-        _ => SURFACE_2,
+        iced::widget::button::Status::Pressed => BG,
+        iced::widget::button::Status::Disabled => return solid_button(SURFACE, SUBTLE),
+        iced::widget::button::Status::Active => SURFACE_2,
     };
     iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: if matches!(status, iced::widget::button::Status::Disabled)
-        {
-            SUBTLE
-        }
-        else
-        {
-            TEXT
-        },
-        border: iced::Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 11.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+        border: border(BORDER, 11.0),
+        ..solid_button(background, TEXT)
     }
 }
 
@@ -118,45 +93,13 @@ pub fn ghost_button(
     status: iced::widget::button::Status,
 ) -> iced::widget::button::Style
 {
-    iced::widget::button::Style {
-        background: match status
-        {
-            iced::widget::button::Status::Hovered => Some(iced::Background::Color(SURFACE_2)),
-            iced::widget::button::Status::Pressed => Some(iced::Background::Color(SURFACE_3)),
-            _ => None,
-        },
-        text_color: MUTED,
-        border: iced::Border {
-            radius: 10.0.into(),
-            ..iced::Border::default()
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
-}
-
-pub fn pill_button(
-    _theme: &iced::Theme,
-    status: iced::widget::button::Status,
-) -> iced::widget::button::Style
-{
     let background = match status
     {
-        iced::widget::button::Status::Hovered => SURFACE_3,
-        iced::widget::button::Status::Pressed => SURFACE_2,
-        _ => SURFACE_2,
+        iced::widget::button::Status::Hovered => SURFACE_2,
+        iced::widget::button::Status::Pressed => SURFACE_3,
+        _ => iced::Color::TRANSPARENT,
     };
-    iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: MUTED,
-        border: iced::Border {
-            color: BORDER_SOFT,
-            width: 1.0,
-            radius: 999.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
+    solid_button(background, MUTED)
 }
 
 pub fn danger_button(
@@ -166,28 +109,12 @@ pub fn danger_button(
 {
     let background = match status
     {
-        iced::widget::button::Status::Hovered => iced::Color::from_rgb8(0xff, 0x85, 0x90),
-        iced::widget::button::Status::Pressed => iced::Color::from_rgb8(0xd9, 0x4f, 0x5d),
-        iced::widget::button::Status::Disabled => SURFACE_2,
+        iced::widget::button::Status::Hovered => iced::color!(0xffaaa3),
+        iced::widget::button::Status::Pressed => iced::color!(0xe66e6a),
+        iced::widget::button::Status::Disabled => return solid_button(SURFACE_3, SUBTLE),
         _ => DANGER,
     };
-    iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: if matches!(status, iced::widget::button::Status::Disabled)
-        {
-            SUBTLE
-        }
-        else
-        {
-            iced::Color::WHITE
-        },
-        border: iced::Border {
-            radius: 12.0.into(),
-            ..iced::Border::default()
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
+    solid_button(background, BG)
 }
 
 pub fn danger_outline_button(
@@ -195,145 +122,72 @@ pub fn danger_outline_button(
     status: iced::widget::button::Status,
 ) -> iced::widget::button::Style
 {
-    let background = match status
+    let alpha = match status
     {
-        iced::widget::button::Status::Hovered =>
-        {
-            iced::Color::from_rgba(DANGER.r, DANGER.g, DANGER.b, 0.16)
-        },
-        iced::widget::button::Status::Pressed =>
-        {
-            iced::Color::from_rgba(DANGER.r, DANGER.g, DANGER.b, 0.26)
-        },
-        _ => SURFACE_2,
+        iced::widget::button::Status::Hovered => 0.14,
+        iced::widget::button::Status::Pressed => 0.22,
+        _ => 0.045,
     };
     iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: DANGER,
-        border: iced::Border {
-            color: iced::Color::from_rgba(DANGER.r, DANGER.g, DANGER.b, 0.42),
-            width: 1.0,
-            radius: 11.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+        border: border(DANGER.scale_alpha(0.29), 11.0),
+        ..solid_button(DANGER.scale_alpha(alpha), DANGER)
     }
 }
 
 pub fn nav_button(
     active: bool,
-) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style + 'static
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style
 {
-    move |_theme, status| iced::widget::button::Style {
-        background: if active
+    move |theme, status| {
+        if active
         {
-            Some(iced::Background::Color(iced::Color::from_rgba(
-                PRIMARY.r, PRIMARY.g, PRIMARY.b, 0.14,
-            )))
+            solid_button(PRIMARY.scale_alpha(0.10), PRIMARY)
         }
         else
         {
-            match status
-            {
-                iced::widget::button::Status::Hovered | iced::widget::button::Status::Pressed =>
-                {
-                    Some(iced::Background::Color(SURFACE_2))
-                },
-                _ => None,
-            }
-        },
-        text_color: if active { PRIMARY_LIGHT } else { MUTED },
-        border: iced::Border {
-            radius: 14.0.into(),
-            ..iced::Border::default()
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+            ghost_button(theme, status)
+        }
+    }
+}
+
+fn panel(background: iced::Color, edge: iced::Color, radius: f32)
+-> iced::widget::container::Style
+{
+    iced::widget::container::Style {
+        text_color: Some(TEXT),
+        background: Some(background.into()),
+        border: border(edge, radius),
+        ..Default::default()
     }
 }
 
 pub fn card(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(iced::Background::Color(SURFACE)),
-        border: iced::Border {
-            color: BORDER_SOFT,
-            width: 1.0,
-            radius: 16.0.into(),
-        },
-        shadow: soft_shadow(),
-        snap: true,
-    }
+    panel(SURFACE, BORDER_SOFT, 18.0)
 }
 
 pub fn hero_card(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(iced::Background::Color(iced::Color::from_rgb8(
-            0x12, 0x1f, 0x34,
-        ))),
-        border: iced::Border {
-            color: iced::Color::from_rgba(PRIMARY.r, PRIMARY.g, PRIMARY.b, 0.32),
-            width: 1.0,
-            radius: 18.0.into(),
-        },
-        shadow: iced::Shadow {
-            offset: iced::Vector::new(0.0, 6.0),
-            blur_radius: 20.0,
-            color: iced::Color::from_rgba(PRIMARY.r, PRIMARY.g, PRIMARY.b, 0.10),
-        },
-        snap: true,
-    }
+    panel(iced::color!(0x20271b), iced::color!(0x3b482e), 18.0)
 }
 
 pub fn card_flat(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(iced::Background::Color(SURFACE_2)),
-        border: iced::Border {
-            color: BORDER_SOFT,
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
+    panel(SURFACE_2, BORDER_SOFT, 14.0)
 }
 
 pub fn inset_card(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(iced::Background::Color(BG)),
-        border: iced::Border {
-            color: BORDER_SOFT,
-            width: 1.0,
-            radius: 12.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
-    }
+    panel(BG, BORDER_SOFT, 12.0)
 }
 
-pub fn badge(
-    color: iced::Color,
-) -> impl Fn(&iced::Theme) -> iced::widget::container::Style + 'static
+pub fn badge(color: iced::Color) -> impl Fn(&iced::Theme) -> iced::widget::container::Style
 {
-    move |_theme| iced::widget::container::Style {
+    move |_| iced::widget::container::Style {
         text_color: Some(color),
-        background: Some(iced::Background::Color(iced::Color::from_rgba(
-            color.r, color.g, color.b, 0.14,
-        ))),
-        border: iced::Border {
-            color: iced::Color::from_rgba(color.r, color.g, color.b, 0.32),
-            width: 1.0,
-            radius: 10.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+        background: Some(color.scale_alpha(0.11).into()),
+        border: iced::border::rounded(8),
+        ..Default::default()
     }
 }
 
@@ -342,23 +196,38 @@ pub fn text_input(
     status: iced::widget::text_input::Status,
 ) -> iced::widget::text_input::Style
 {
-    let border_color = match status
+    let edge = match status
     {
         iced::widget::text_input::Status::Focused { .. } => PRIMARY,
-        iced::widget::text_input::Status::Hovered => BORDER,
-        _ => BORDER_SOFT,
+        iced::widget::text_input::Status::Hovered => SUBTLE,
+        _ => BORDER,
     };
     iced::widget::text_input::Style {
-        background: iced::Background::Color(SURFACE_2),
-        border: iced::Border {
-            color: border_color,
-            width: 1.0,
-            radius: 12.0.into(),
-        },
+        background: SURFACE_2.into(),
+        border: border(edge, 12.0),
         icon: MUTED,
         placeholder: SUBTLE,
         value: TEXT,
-        selection: PRIMARY_DARK,
+        selection: PRIMARY.scale_alpha(0.30),
+    }
+}
+
+pub fn checkbox(
+    _theme: &iced::Theme,
+    status: iced::widget::checkbox::Status,
+) -> iced::widget::checkbox::Style
+{
+    let checked = match status
+    {
+        iced::widget::checkbox::Status::Active { is_checked }
+        | iced::widget::checkbox::Status::Hovered { is_checked }
+        | iced::widget::checkbox::Status::Disabled { is_checked } => is_checked,
+    };
+    iced::widget::checkbox::Style {
+        background: (if checked { PRIMARY } else { SURFACE_2 }).into(),
+        border: border(if checked { PRIMARY } else { SUBTLE }, 6.0),
+        icon_color: INK,
+        text_color: Some(TEXT),
     }
 }
 
@@ -367,22 +236,18 @@ pub fn pick_list(
     status: iced::widget::pick_list::Status,
 ) -> iced::widget::pick_list::Style
 {
-    let border_color = match status
+    let edge = match status
     {
-        iced::widget::pick_list::Status::Hovered => PRIMARY,
+        iced::widget::pick_list::Status::Hovered => SUBTLE,
         iced::widget::pick_list::Status::Opened { .. } => PRIMARY,
-        iced::widget::pick_list::Status::Active => BORDER_SOFT,
+        iced::widget::pick_list::Status::Active => BORDER,
     };
     iced::widget::pick_list::Style {
         text_color: TEXT,
         placeholder_color: SUBTLE,
         handle_color: MUTED,
-        background: iced::Background::Color(SURFACE_2),
-        border: iced::Border {
-            color: border_color,
-            width: 1.0,
-            radius: 12.0.into(),
-        },
+        background: SURFACE_2.into(),
+        border: border(edge, 12.0),
     }
 }
 
@@ -390,8 +255,8 @@ pub fn app_background(_theme: &iced::Theme) -> iced::widget::container::Style
 {
     iced::widget::container::Style {
         text_color: Some(TEXT),
-        background: Some(iced::Background::Color(BG)),
-        ..iced::widget::container::Style::default()
+        background: Some(BG.into()),
+        ..Default::default()
     }
 }
 
@@ -400,119 +265,69 @@ pub fn list_button(
     status: iced::widget::button::Status,
 ) -> iced::widget::button::Style
 {
-    let background = match status
+    let (background, edge) = match status
     {
-        iced::widget::button::Status::Hovered => SURFACE_2,
-        iced::widget::button::Status::Pressed => SURFACE_3,
-        _ => SURFACE,
+        iced::widget::button::Status::Hovered => (SURFACE_2, BORDER),
+        iced::widget::button::Status::Pressed => (SURFACE_3, PRIMARY),
+        _ => (SURFACE, BORDER_SOFT),
     };
     iced::widget::button::Style {
-        background: Some(iced::Background::Color(background)),
-        text_color: TEXT,
-        border: iced::Border {
-            color: BORDER_SOFT,
-            width: 1.0,
-            radius: 16.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+        border: border(edge, 16.0),
+        ..solid_button(background, TEXT)
     }
 }
 
 pub fn pick_menu(_theme: &iced::Theme) -> iced::overlay::menu::Style
 {
     iced::overlay::menu::Style {
-        background: iced::Background::Color(SURFACE_2),
-        border: iced::Border {
-            color: BORDER,
-            width: 1.0,
-            radius: 12.0.into(),
-        },
+        background: SURFACE_2.into(),
+        border: border(BORDER, 12.0),
         text_color: TEXT,
-        selected_text_color: iced::Color::WHITE,
-        selected_background: iced::Background::Color(PRIMARY_DARK),
+        selected_text_color: INK,
+        selected_background: PRIMARY.into(),
         shadow: iced::Shadow {
             offset: iced::Vector::new(0.0, 6.0),
             blur_radius: 18.0,
-            color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.30),
+            color: iced::Color::BLACK.scale_alpha(0.30),
         },
     }
 }
 
 pub fn toast(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    iced::widget::container::Style {
-        text_color: Some(TEXT),
-        background: Some(iced::Background::Color(SURFACE_3)),
-        border: iced::Border {
-            color: iced::Color::from_rgba(PRIMARY.r, PRIMARY.g, PRIMARY.b, 0.45),
-            width: 1.0,
-            radius: 14.0.into(),
-        },
-        shadow: iced::Shadow {
-            offset: iced::Vector::new(0.0, 8.0),
-            blur_radius: 22.0,
-            color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.35),
-        },
-        snap: true,
-    }
-}
-
-pub fn section_bar(_theme: &iced::Theme) -> iced::widget::container::Style
-{
-    iced::widget::container::Style {
-        background: Some(iced::Background::Color(PRIMARY)),
-        border: iced::Border {
-            radius: 2.0.into(),
-            ..iced::Border::default()
-        },
-        ..iced::widget::container::Style::default()
-    }
+    panel(SURFACE_3, BORDER, 12.0)
 }
 
 pub fn calendar_day(
     active: bool,
     today: bool,
-) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style + 'static
+) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style
 {
-    move |_theme, status| iced::widget::button::Style {
-        background: Some(iced::Background::Color(
-            if active
+    move |theme, status| {
+        let base = if active
+        {
+            primary_button(theme, status)
+        }
+        else
+        {
+            solid_button(
+                iced::Color::TRANSPARENT,
+                if today { PRIMARY } else { MUTED },
+            )
+        };
+        iced::widget::button::Style {
+            border: if today
             {
-                match status
-                {
-                    iced::widget::button::Status::Hovered => PRIMARY_LIGHT,
-                    iced::widget::button::Status::Pressed => PRIMARY_DARK,
-                    _ => PRIMARY,
-                }
+                border(if active { TEXT } else { PRIMARY }, 12.0)
             }
             else
             {
-                match status
-                {
-                    iced::widget::button::Status::Hovered => SURFACE_3,
-                    _ => SURFACE_2,
-                }
+                iced::border::rounded(12)
             },
-        )),
-        text_color: if active { iced::Color::WHITE } else { TEXT },
-        border: iced::Border {
-            color: if today && !active
-            {
-                PRIMARY
-            }
-            else
-            {
-                BORDER_SOFT
-            },
-            width: if today && !active { 1.5 } else { 1.0 },
-            radius: 12.0.into(),
-        },
-        shadow: iced::Shadow::default(),
-        snap: true,
+            ..base
+        }
     }
 }
-
 pub fn scrollable(
     _theme: &iced::Theme,
     status: iced::widget::scrollable::Status,

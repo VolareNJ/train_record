@@ -2,6 +2,7 @@
 pub struct State
 {
     pub exercise_id: i64,
+    pub back: Option<crate::app::Nav>,
     pub name: String,
     pub data: Option<crate::model::ExerciseStats>,
     pub loading: bool,
@@ -10,10 +11,11 @@ pub struct State
 
 impl State
 {
-    pub fn new(exercise_id: i64, name: String) -> Self
+    pub fn new(exercise_id: i64, name: String, back: crate::app::Nav) -> Self
     {
         Self {
             exercise_id,
+            back: Some(back),
             name,
             data: None,
             loading: false,
@@ -74,6 +76,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::stats::text(app.lang);
     let common = crate::copy::common(app.lang);
     let mut content = iced::widget::column![].spacing(14);
+    let back = app.stats.back.unwrap_or(crate::app::Nav::Home(app.tab));
     let title = app
         .stats
         .data
@@ -83,6 +86,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     content = content.push(
         iced::widget::text(title)
             .size(20)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .font(crate::style::bold())
             .color(crate::style::TEXT),
     );
@@ -104,18 +108,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let Some(data) = &app.stats.data
     else
     {
-        return crate::ui::detail_page(
-            app,
-            text.trend,
-            crate::app::Nav::Home(crate::app::Tab::Library),
-            content.into(),
-        );
+        return crate::ui::detail_page(app, text.trend, back, content.into());
     };
 
     let metric = |label: &'static str, value: f64, color: iced::Color| {
         crate::ui::metric_tile(label, format!("{value:.1} {}", common.kg), color)
     };
-    let metrics: crate::ui::El<'_> = if app.window_size.width < 430.0
+    let metrics: crate::ui::El<'_> = if app.window_size.width < 490.0 || app.is_wide()
     {
         iced::widget::column![
             metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
@@ -138,6 +137,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .spacing(8)
         .into()
     };
+    let exercise = &data.exercise;
+    let mode = crate::i18n::mode_label(app.lang, &exercise.default_mode);
+    let mode = if exercise.default_mode == "bar"
+    {
+        format!("{mode} {}kg", exercise.bar_weight)
+    }
+    else
+    {
+        mode
+    };
     content = content.push(crate::ui::card(
         iced::widget::column![
             metrics,
@@ -150,19 +159,15 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     format!("{} {}", data.records.len(), text.record_count),
                     crate::style::MUTED,
                 ),
-                iced::widget::text(format!(
-                    "{} {}kg {}*{} {}",
-                    crate::i18n::mode_label(app.lang, &data.exercise.default_mode),
-                    data.exercise.bar_weight,
-                    data.exercise.default_sets,
-                    data.exercise.default_reps,
-                    data.exercise.default_unit
-                ))
-                .size(11)
-                .color(crate::style::MUTED),
+                crate::ui::badge(
+                    common.sets_reps(Some(exercise.default_sets), Some(exercise.default_reps)),
+                    crate::style::MUTED
+                ),
+                crate::ui::muted(exercise.default_unit.as_str()),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
+            crate::ui::muted(mode),
         ]
         .spacing(10),
     ));
@@ -177,39 +182,28 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         content = content.push(crate::ui::section_header_with_action(
             text.trend,
             iced::widget::text(text.chart_hint)
-                .size(11)
+                .size(13)
                 .color(crate::style::SUBTLE),
         ));
-        content = content.push(crate::ui::card(
-            iced::widget::column![
-                iced::widget::canvas::Canvas::new(TrendChart {
-                    records: &data.records
-                })
-                .width(iced::Length::Fill)
-                .height(190),
-                iced::widget::row![
-                    legend(text.weight_line, crate::style::MUTED),
-                    legend(text.one_rm_line, crate::style::PRIMARY_LIGHT),
-                    legend(text.two_rm_line, crate::style::SUCCESS),
-                ]
-                .spacing(14)
-                .align_y(iced::Alignment::Center),
-            ]
-            .spacing(10),
-        ));
+        content = content.push(crate::ui::card(chart(app.lang, &data.records)));
     }
 
-    content = content.push(crate::ui::section_title(text.recent));
+    let summary = content;
+    let mut content = iced::widget::column![].spacing(14);
+    if !data.records.is_empty()
+    {
+        content = content.push(crate::ui::section_title(text.recent));
+    }
     for record in data.records.iter().rev()
     {
-        let observed = crate::weight::observed_label(
+        let observed = common.observed_label(
             &record.mode,
             record.weight,
             record.bar_weight,
             app.user.as_ref().and_then(|user| user.body_weight),
             &record.unit,
         );
-        let mut card = iced::widget::column![
+        let card = iced::widget::column![
             iced::widget::row![
                 iced::widget::text(record.date.as_str())
                     .size(13)
@@ -240,12 +234,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 .font(crate::style::bold())
                 .color(crate::style::TEXT),
             iced::widget::text(format!(
-                "{}  {} {}",
+                "{}  {}",
                 common.volume(record.sets, record.reps, record.weight),
-                common.rest,
-                record.rest
+                common.rest_time(Some(record.rest))
             ))
-            .size(12)
+            .size(14)
             .color(crate::style::MUTED),
             iced::widget::row![
                 crate::ui::badge(
@@ -257,31 +250,21 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             ]
             .spacing(6),
         ]
-        .spacing(5);
-        if !record.feeling.trim().is_empty()
-        {
-            card = card.push(
-                iced::widget::text(format!("{}: {}", common.feeling, record.feeling))
-                    .size(12)
-                    .color(crate::style::TEXT),
-            );
-        }
-        if !record.strategy.trim().is_empty()
-        {
-            card = card.push(
-                iced::widget::text(format!("{}: {}", common.strategy, record.strategy))
-                    .size(12)
-                    .color(crate::style::WARN),
-            );
-        }
+        .extend(crate::ui::notes(
+            &common,
+            &record.feeling,
+            &record.strategy,
+            "",
+        ))
+        .spacing(7);
         content = content.push(crate::ui::flat_card(card));
     }
 
     crate::ui::detail_page(
         app,
         text.trend,
-        crate::app::Nav::Home(crate::app::Tab::Library),
-        content.into(),
+        back,
+        crate::ui::split(app, summary, content),
     )
 }
 
@@ -300,7 +283,7 @@ fn legend(label: &'static str, color: iced::Color) -> crate::ui::El<'static>
                 ..iced::widget::container::Style::default()
             }),
         iced::widget::text(label)
-            .size(11)
+            .size(13)
             .color(crate::style::MUTED),
     ]
     .spacing(4)
@@ -308,17 +291,88 @@ fn legend(label: &'static str, color: iced::Color) -> crate::ui::El<'static>
     .into()
 }
 
-pub fn chart<'a>(records: &'a [crate::model::ExerciseRecord]) -> crate::ui::El<'a>
+pub fn chart(lang: crate::i18n::Lang, records: &[crate::model::ExerciseRecord])
+-> crate::ui::El<'_>
 {
-    iced::widget::canvas::Canvas::new(TrendChart { records })
+    let text = crate::copy::stats::text(lang);
+    let today = crate::platform::day_number(&crate::platform::today());
+    let start = records.partition_point(|record| {
+        crate::platform::day_number(&record.date)
+            .zip(today)
+            .is_some_and(|(day, now)| now - day > 180)
+    });
+    let records = &records[start..];
+    let (Some(first), Some(last)) = (records.first(), records.last())
+    else
+    {
+        return crate::ui::muted(text.no_recent);
+    };
+    let (low, high) = scale(
+        records
+            .iter()
+            .flat_map(|item| [item.weight, item.one_rm, item.two_rm]),
+    );
+    let tick = |value: f64| {
+        iced::widget::text(value)
+            .size(12)
+            .color(crate::style::SUBTLE)
+    };
+    let axis = iced::widget::column![
+        tick(high),
+        iced::widget::space().height(iced::Length::Fill),
+        tick((low + high) / 2.0),
+        iced::widget::space().height(iced::Length::Fill),
+        tick(low),
+    ]
+    .height(168)
+    .align_x(iced::Alignment::End);
+    let graph = iced::widget::canvas::Canvas::new(TrendChart { records, low, high })
         .width(iced::Length::Fill)
-        .height(160)
+        .height(168);
+    let dates = if first.date == last.date
+    {
+        crate::ui::centered(crate::ui::muted(first.date.as_str()))
+    }
+    else
+    {
+        iced::widget::row![
+            crate::ui::muted(first.date.as_str()),
+            iced::widget::space().width(iced::Length::Fill),
+            crate::ui::muted(last.date.as_str()),
+        ]
         .into()
+    };
+    iced::widget::column![
+        iced::widget::row![axis, graph].spacing(8),
+        dates,
+        crate::ui::horizontal_divider(),
+        iced::widget::row![
+            legend(text.weight_line, crate::style::MUTED),
+            legend(text.one_rm_line, crate::style::PRIMARY_LIGHT),
+            legend(text.two_rm_line, crate::style::SUCCESS),
+        ]
+        .spacing(14)
+        .align_y(iced::Alignment::Center),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn scale(values: impl Iterator<Item = f64>) -> (f64, f64)
+{
+    let (min, max) = values.fold((f64::INFINITY, 0.0_f64), |(low, high), value| {
+        (low.min(value), high.max(value))
+    });
+    let low = ((min / 5.0).floor() - 1.0).max(0.0) * 5.0;
+    let steps = ((max - low) / 10.0).ceil();
+    (low, low + steps.max(1.0) * 10.0)
 }
 
 struct TrendChart<'a>
 {
     records: &'a [crate::model::ExerciseRecord],
+    low: f64,
+    high: f64,
 }
 
 impl iced::widget::canvas::Program<crate::app::Message> for TrendChart<'_>
@@ -335,96 +389,102 @@ impl iced::widget::canvas::Program<crate::app::Message> for TrendChart<'_>
     ) -> Vec<iced::widget::canvas::Geometry>
     {
         let mut frame = iced::widget::canvas::Frame::new(renderer, bounds.size());
-        let records = self
-            .records
-            .iter()
-            .filter(|record| {
-                crate::platform::days_since(&record.date)
-                    .map(|days| days <= 180)
-                    .unwrap_or(true)
-            })
-            .collect::<Vec<_>>();
-        if records.is_empty()
-        {
-            return vec![frame.into_geometry()];
-        }
-        let pad = 10.0;
+        let pad = 8.0;
         let width = (bounds.width - pad * 2.0).max(1.0);
         let height = (bounds.height - pad * 2.0).max(1.0);
-        let max = records
-            .iter()
-            .flat_map(|record| [record.weight, record.one_rm, record.two_rm])
-            .fold(0.0_f64, f64::max)
-            .max(1.0);
+        let first_day = self
+            .records
+            .first()
+            .and_then(|item| crate::platform::day_number(&item.date));
+        let span = self
+            .records
+            .last()
+            .and_then(|item| crate::platform::day_number(&item.date))
+            .zip(first_day)
+            .map(|(last, first)| last - first)
+            .unwrap_or_default();
         for fraction in [0.0_f32, 0.25, 0.5, 0.75, 1.0]
         {
             let y = pad + height * fraction;
-            let mut builder = iced::widget::canvas::path::Builder::new();
-            builder.move_to(iced::Point::new(pad, y));
-            builder.line_to(iced::Point::new(pad + width, y));
+            let line = iced::widget::canvas::Path::line(
+                iced::Point::new(pad, y),
+                iced::Point::new(pad + width, y),
+            );
             frame.stroke(
-                &builder.build(),
+                &line,
                 iced::widget::canvas::Stroke::default()
-                    .with_color(iced::Color::from_rgba(
-                        crate::style::BORDER.r,
-                        crate::style::BORDER.g,
-                        crate::style::BORDER.b,
-                        0.45,
-                    ))
+                    .with_color(crate::style::BORDER_SOFT)
                     .with_width(1.0),
             );
         }
-        let path = |get: fn(&crate::model::ExerciseRecord) -> f64| {
-            let mut builder = iced::widget::canvas::path::Builder::new();
-            let count = records.len();
-            for (index, record) in records.iter().enumerate()
+        let mut lines =
+            std::array::from_fn::<_, 3, _>(|_| iced::widget::canvas::path::Builder::new());
+        let mut markers =
+            std::array::from_fn::<_, 3, _>(|_| iced::widget::canvas::path::Builder::new());
+        for (index, record) in self.records.iter().enumerate()
+        {
+            let fraction = if span > 0
             {
-                let x = if count <= 1
-                {
-                    pad + width / 2.0
-                }
-                else
-                {
-                    pad + width * index as f32 / (count - 1) as f32
-                };
-                let y = pad + height * (1.0 - (get(record) / max) as f32);
-                let point = iced::Point::new(x, y);
+                crate::platform::day_number(&record.date)
+                    .zip(first_day)
+                    .map_or(0.0, |(day, first)| (day - first) as f32 / span as f32)
+            }
+            else if self.records.len() > 1
+            {
+                index as f32 / (self.records.len() - 1) as f32
+            }
+            else
+            {
+                0.5
+            };
+            let x = pad + width * fraction;
+            for (series, value) in [record.weight, record.one_rm, record.two_rm]
+                .into_iter()
+                .enumerate()
+            {
+                let ratio = (value - self.low) / (self.high - self.low);
+                let point = iced::Point::new(x, pad + height * (1.0 - ratio as f32));
                 if index == 0
                 {
-                    builder.move_to(point);
+                    lines[series].move_to(point);
                 }
                 else
                 {
-                    builder.line_to(point);
+                    lines[series].line_to(point);
+                }
+                if self.records.len() <= 24 || index == self.records.len() - 1
+                {
+                    markers[series].circle(point, if series == 0 { 4.0 } else { 3.0 });
                 }
             }
-            builder.build()
-        };
-        for (get, color) in [
-            (
-                (|record: &crate::model::ExerciseRecord| record.weight)
-                    as fn(&crate::model::ExerciseRecord) -> f64,
-                crate::style::MUTED,
-            ),
-            (
-                (|record: &crate::model::ExerciseRecord| record.one_rm)
-                    as fn(&crate::model::ExerciseRecord) -> f64,
-                crate::style::PRIMARY_LIGHT,
-            ),
-            (
-                (|record: &crate::model::ExerciseRecord| record.two_rm)
-                    as fn(&crate::model::ExerciseRecord) -> f64,
-                crate::style::SUCCESS,
-            ),
-        ]
+        }
+        let colors = [
+            crate::style::MUTED,
+            crate::style::PRIMARY_LIGHT,
+            crate::style::SUCCESS,
+        ];
+        for ((line, dots), color) in lines.into_iter().zip(markers).zip(colors)
         {
             frame.stroke(
-                &path(get),
+                &line.build(),
                 iced::widget::canvas::Stroke::default()
                     .with_color(color)
                     .with_width(2.0),
             );
+            frame.fill(&dots.build(), color);
         }
         vec![frame.into_geometry()]
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    #[test]
+    fn scale_covers_flat_and_varying_series()
+    {
+        assert_eq!(super::scale([0.0].into_iter()), (0.0, 10.0));
+        assert_eq!(super::scale([85.0, 85.0].into_iter()), (80.0, 90.0));
+        assert_eq!(super::scale([107.7, 72.5, 85.0].into_iter()), (65.0, 115.0));
     }
 }

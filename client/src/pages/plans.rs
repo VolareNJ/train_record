@@ -198,137 +198,31 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .font(crate::style::medium())
             .color(crate::style::PRIMARY_LIGHT),
     );
-    content = content.push(crate::ui::primary_button(
+    content = content.push(crate::ui::create_button(
         text.new_plan,
         crate::app::Message::Plans(Message::New),
     ));
 
-    let history_text = crate::copy::history::text(app.lang);
-    let mut weekdays = iced::widget::row![].spacing(5);
-    for label in history_text.weekdays
-    {
-        weekdays = weekdays.push(
-            iced::widget::container(
-                iced::widget::text(label)
-                    .size(11)
-                    .color(crate::style::SUBTLE),
-            )
-            .width(iced::Length::FillPortion(1))
-            .center_x(iced::Length::Fill),
-        );
-    }
-    let mut grid = iced::widget::column![weekdays].spacing(5);
-    let today = crate::platform::today();
-    let offset =
-        crate::platform::weekday_index(app.plans.calendar_year, app.plans.calendar_month, 1);
-    let days = crate::platform::days_in_month(app.plans.calendar_year, app.plans.calendar_month);
-    let mut cells: Vec<(u32, Option<i64>)> = vec![(0, None); offset as usize];
-    for day in 1..=days
-    {
-        let key = crate::platform::date_key(app.plans.calendar_year, app.plans.calendar_month, day);
-        let plan_id = app
-            .plans
-            .plans
-            .iter()
-            .find(|plan| plan.date == key)
-            .map(|plan| plan.id);
-        cells.push((day, plan_id));
-    }
-    while !cells.len().is_multiple_of(7)
-    {
-        cells.push((0, None));
-    }
-    for week in cells.chunks(7)
-    {
-        let mut row = iced::widget::row![].spacing(5);
-        for (day, plan_id) in week
-        {
-            if *day == 0
-            {
-                row = row.push(
-                    iced::widget::space()
-                        .width(iced::Length::FillPortion(1))
-                        .height(42),
-                );
-            }
-            else
-            {
-                let key = crate::platform::date_key(
-                    app.plans.calendar_year,
-                    app.plans.calendar_month,
-                    *day,
-                );
-                let is_today = key == today;
-                let active = plan_id.is_some();
-                row = row.push(
-                    iced::widget::button(
-                        iced::widget::text(day.to_string())
-                            .size(13)
-                            .font(
-                                if active || is_today
-                                {
-                                    crate::style::bold()
-                                }
-                                else
-                                {
-                                    crate::style::regular()
-                                },
-                            )
-                            .color(
-                                if active
-                                {
-                                    iced::Color::WHITE
-                                }
-                                else if is_today
-                                {
-                                    crate::style::PRIMARY_LIGHT
-                                }
-                                else
-                                {
-                                    crate::style::TEXT
-                                },
-                            ),
-                    )
-                    .width(iced::Length::FillPortion(1))
-                    .height(42)
-                    .padding(0)
-                    .style(crate::style::calendar_day(active, is_today))
-                    .on_press_maybe(
-                        plan_id.map(|id| crate::app::Message::Plans(Message::Edit(id))),
-                    ),
-                );
-            }
-        }
-        grid = grid.push(row);
-    }
+    let year = app.plans.calendar_year;
+    let month = app.plans.calendar_month;
     content = content.push(crate::ui::card(
         iced::widget::column![
-            iced::widget::row![
-                crate::ui::ghost_button(
-                    history_text.prev,
-                    crate::app::Message::Plans(Message::PrevMonth),
-                ),
-                iced::widget::container(
-                    iced::widget::text(crate::platform::month_key(
-                        app.plans.calendar_year,
-                        app.plans.calendar_month,
-                    ))
-                    .size(18)
-                    .font(crate::style::bold())
-                    .color(crate::style::TEXT),
-                )
-                .width(iced::Length::Fill)
-                .center_x(iced::Length::Fill),
-                crate::ui::ghost_button(
-                    history_text.next,
-                    crate::app::Message::Plans(Message::NextMonth),
-                ),
-            ]
-            .width(iced::Length::Fill)
-            .align_y(iced::Alignment::Center),
-            grid,
+            crate::ui::calendar::header(
+                app.lang,
+                year,
+                month,
+                crate::app::Message::Plans(Message::PrevMonth),
+                crate::app::Message::Plans(Message::NextMonth),
+            ),
+            crate::ui::calendar::month(app.lang, year, month, |date| {
+                app.plans
+                    .plans
+                    .iter()
+                    .find(|plan| plan.date == date)
+                    .map(|plan| crate::app::Message::Plans(Message::Edit(plan.id)))
+            }),
         ]
-        .spacing(8),
+        .spacing(6),
     ));
 
     if app.plans.loading
@@ -346,6 +240,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
+    let calendar = content;
+    let mut content = iced::widget::column![].spacing(14);
     if !app.plans.templates.is_empty()
     {
         content = content.push(crate::ui::section_title(text.from_template));
@@ -366,16 +262,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             ));
         }
     }
-    if app.plans.plans.is_empty() && !app.plans.loading
+    if app.plans.plans.is_empty() && !app.plans.loading && app.plans.error.is_none()
     {
-        content = content.push(crate::ui::empty_card(
-            text.empty,
-            text.no_templates,
-            Some(crate::ui::secondary_button(
-                text.new_plan,
-                crate::app::Message::Plans(Message::New),
-            )),
-        ));
+        content = content.push(crate::ui::muted(text.empty));
+        if app.plans.templates.is_empty()
+        {
+            content = content.push(crate::ui::muted(text.no_templates));
+        }
     }
     for plan in &app.plans.plans
     {
@@ -457,7 +350,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     crate::ui::detail_page(
         app,
         text.title,
-        crate::app::Nav::Home(crate::app::Tab::Training),
-        content.into(),
+        crate::app::Nav::Home(app.tab),
+        crate::ui::split(app, calendar, content),
     )
 }

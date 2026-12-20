@@ -1,6 +1,8 @@
 #[derive(Clone, Copy)]
 pub struct Text
 {
+    pub weight_kg: &'static str,
+    pub rest_seconds: &'static str,
     pub plan_values: &'static str,
     pub last_values: &'static str,
     pub actual_values: &'static str,
@@ -35,7 +37,9 @@ pub fn text(lang: crate::i18n::Lang) -> Text
     match lang
     {
         crate::i18n::Lang::Zh => Text {
-            plan_values: "计划值",
+            weight_kg: "重量 (kg)",
+            rest_seconds: "休息 (秒)",
+            plan_values: "训练计划",
             last_values: "上次记录",
             actual_values: "本次记录",
             converter: "重量换算",
@@ -45,7 +49,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             bar_weight: "杆重",
             body_weight: "体重",
             total: "总重量",
-            sync_defaults: "同步组数/次数到动作库默认",
+            sync_defaults: "设为默认组数与次数",
             plan_note: "计划备注",
             item_note: "动作备注",
             fill_weight: "填入重量",
@@ -64,6 +68,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             trend: "查看趋势",
         },
         crate::i18n::Lang::En => Text {
+            weight_kg: "Weight (kg)",
+            rest_seconds: "Rest (sec)",
             plan_values: "Planned",
             last_values: "Last record",
             actual_values: "This session",

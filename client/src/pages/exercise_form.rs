@@ -132,12 +132,12 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             let (Ok(bar_weight), Ok(sets), Ok(reps)) = (bar_weight, sets, reps)
             else
             {
-                app.exercise_form.error = Some(text.tip.to_string());
+                app.exercise_form.error = Some(text.invalid_defaults.to_string());
                 return iced::Task::none();
             };
             if bar_weight < 0.0 || sets < 0 || reps < 0
             {
-                app.exercise_form.error = Some(text.tip.to_string());
+                app.exercise_form.error = Some(text.invalid_defaults.to_string());
                 return iced::Task::none();
             }
             let input = crate::model::ExerciseInput {
@@ -275,10 +275,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         crate::ui::section_title(text.basic),
         crate::ui::text_field(
             common.name,
-            "深蹲",
+            text.name_hint,
             &state.name,
             |value| crate::app::Message::ExerciseForm(Message::Name(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
         crate::ui::pick_field(
             text.body_part,
@@ -334,7 +334,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 "3",
                 &state.sets,
                 |value| crate::app::Message::ExerciseForm(Message::Sets(value)),
-                false,
+                crate::keyboard::Kind::Integer,
             )
             .width(iced::Length::Fill),
             crate::ui::text_field(
@@ -342,47 +342,21 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 "8",
                 &state.reps,
                 |value| crate::app::Message::ExerciseForm(Message::Reps(value)),
-                false,
+                crate::keyboard::Kind::Integer,
             )
             .width(iced::Length::Fill),
         ]
         .spacing(10),
         crate::ui::text_field(
             text.key_points,
-            text.tip,
+            text.points_hint,
             &state.key_points,
             |value| crate::app::Message::ExerciseForm(Message::KeyPoints(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
     ]
     .spacing(10);
 
-    if let Some(error) = &state.error
-    {
-        content = content.push(
-            iced::widget::text(error.as_str())
-                .size(13)
-                .color(crate::style::DANGER),
-        );
-    }
-    content = content.push(crate::ui::primary_button_enabled(
-        if state.saving
-        {
-            common.saving
-        }
-        else
-        {
-            common.save
-        },
-        if state.saving
-        {
-            None
-        }
-        else
-        {
-            Some(crate::app::Message::ExerciseForm(Message::Save))
-        },
-    ));
     if let Some(id) = state.id
     {
         content = content.push(crate::ui::centered(crate::ui::secondary_button(
@@ -421,7 +395,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
     }
 
-    crate::ui::detail_page(
+    crate::ui::form_page(
         app,
         if state.id.is_some()
         {
@@ -433,5 +407,18 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         },
         crate::app::Nav::Home(crate::app::Tab::Library),
         content.into(),
+        crate::ui::form_action(
+            if state.saving
+            {
+                common.saving
+            }
+            else
+            {
+                common.save
+            },
+            state.saving,
+            state.error.as_deref(),
+            crate::app::Message::ExerciseForm(Message::Save),
+        ),
     )
 }

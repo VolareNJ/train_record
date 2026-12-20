@@ -132,57 +132,31 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::phase::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.phase_form;
-    let mut content = iced::widget::column![
+    let content = iced::widget::column![
         crate::ui::text_field(
             common.name,
-            "增肌期",
+            text.name_hint,
             &state.name,
             |value| crate::app::Message::PhaseForm(Message::Name(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
         crate::ui::text_field(
             common.note,
             "",
             &state.note,
             |value| crate::app::Message::PhaseForm(Message::Note(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
         crate::ui::text_field(
             text.start_date,
             text.start_hint,
             &state.start_date,
             |value| crate::app::Message::PhaseForm(Message::StartDate(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
     ]
     .spacing(14);
-    if let Some(error) = &state.error
-    {
-        content = content.push(
-            iced::widget::text(error.as_str())
-                .size(13)
-                .color(crate::style::DANGER),
-        );
-    }
-    content = content.push(crate::ui::primary_button_enabled(
-        if state.saving
-        {
-            common.saving
-        }
-        else
-        {
-            common.save
-        },
-        if state.saving
-        {
-            None
-        }
-        else
-        {
-            Some(crate::app::Message::PhaseForm(Message::Save))
-        },
-    ));
-    crate::ui::detail_page(
+    crate::ui::form_page(
         app,
         if state.id.is_some()
         {
@@ -193,6 +167,19 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             text.create_title
         },
         crate::app::Nav::Home(crate::app::Tab::Training),
-        content.into(),
+        crate::ui::card(content),
+        crate::ui::form_action(
+            if state.saving
+            {
+                common.saving
+            }
+            else
+            {
+                common.save
+            },
+            state.saving,
+            state.error.as_deref(),
+            crate::app::Message::PhaseForm(Message::Save),
+        ),
     )
 }

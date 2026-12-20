@@ -84,7 +84,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     {
         content = content.push(crate::ui::muted(text.no_records));
     }
-    let mut groups: Vec<(String, Vec<&crate::model::DayRecord>)> = Vec::new();
+    let mut groups: Vec<(&str, Vec<&crate::model::DayRecord>)> = Vec::new();
     for record in &app.day.records
     {
         match groups
@@ -92,7 +92,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .find(|(part, _)| *part == record.body_part)
         {
             Some((_, records)) => records.push(record),
-            None => groups.push((record.body_part.clone(), vec![record])),
+            None => groups.push((&record.body_part, vec![record])),
         }
     }
     groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
@@ -100,11 +100,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     for (part, records) in groups
     {
         content = content.push(crate::ui::group_label(crate::i18n::part_label(
-            app.lang, &part,
+            app.lang, part,
         )));
         for record in records
         {
-            let observed = crate::weight::observed_label(
+            let observed = common.observed_label(
                 &record.mode,
                 record.weight,
                 record.bar_weight,
@@ -116,8 +116,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     iced::widget::text(record.exercise_name.as_str())
                         .size(17)
                         .font(crate::style::bold())
-                        .color(crate::style::TEXT),
-                    iced::widget::space().width(iced::Length::Fill),
+                        .color(crate::style::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                        .width(iced::Length::Fill),
                     crate::ui::badge(
                         if record.completed
                         {
@@ -136,7 +137,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                             crate::style::WARN
                         },
                     ),
+                    crate::icon::Icon::Next.draw(16, crate::style::SUBTLE),
                 ]
+                .spacing(8)
                 .align_y(iced::Alignment::Center),
                 iced::widget::text(observed)
                     .size(14)
@@ -145,22 +148,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .size(13)
                     .color(crate::style::MUTED),
                 iced::widget::text(format!(
-                    "1RM {:.1}  {} {}",
-                    record.one_rm, common.rest, record.rest
+                    "1RM {:.1}  {}",
+                    record.one_rm,
+                    common.rest_time(Some(record.rest))
                 ))
                 .size(13)
                 .color(crate::style::MUTED),
-                iced::widget::text(common.or_not_set(&record.feeling))
-                    .size(13)
-                    .color(crate::style::TEXT),
-                iced::widget::text(common.or_not_set(&record.strategy))
-                    .size(13)
-                    .color(crate::style::WARN),
-                iced::widget::text(common.or_not_set(&record.key_points))
-                    .size(12)
-                    .color(crate::style::MUTED),
             ]
-            .spacing(5);
+            .extend(crate::ui::notes(
+                &common,
+                &record.feeling,
+                &record.strategy,
+                &record.key_points,
+            ))
+            .spacing(8);
             content = content.push(
                 iced::widget::button(body)
                     .width(iced::Length::Fill)

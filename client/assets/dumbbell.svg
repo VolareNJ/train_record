@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 640 440">
+  <defs>
+    <radialGradient id="haze">
+      <stop stop-color="#9fda41" stop-opacity=".18"/>
+      <stop offset="1" stop-color="#9fda41" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="stripe" x2=".35" y2="1">
+      <stop stop-color="#e2ff95"/>
+      <stop offset=".46" stop-color="#bdf250"/>
+      <stop offset="1" stop-color="#74ac12"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#b3bfa5"/>
+      <stop offset=".035" stop-color="#646e61"/>
+      <stop offset=".18" stop-color="#3a413e"/>
+      <stop offset=".42" stop-color="#121615"/>
+      <stop offset=".8" stop-color="#070908"/>
+      <stop offset=".96" stop-color="#1d211d"/>
+      <stop offset="1" stop-color="#5a654b"/>
+    </linearGradient>
+    <linearGradient id="face" x1=".35" y1="0" x2=".7" y2="1">
+      <stop stop-color="#4a5148"/>
+      <stop offset=".25" stop-color="#292e2b"/>
+      <stop offset=".7" stop-color="#141715"/>
+      <stop offset="1" stop-color="#090c0a"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".45" y2="1">
+      <stop stop-color="#e1f8cb"/>
+      <stop offset=".2" stop-color="#747e6f"/>
+      <stop offset=".65" stop-color="#313832"/>
+      <stop offset="1" stop-color="#12160e"/>
+    </linearGradient>
+    <linearGradient id="steel" x2="0" y2="1">
+      <stop stop-color="#4b5346"/>
+      <stop offset=".12" stop-color="#a6afa0"/>
+      <stop offset=".25" stop-color="#f6f8f0"/>
+      <stop offset=".4" stop-color="#878d84"/>
+      <stop offset=".57" stop-color="#434a43"/>
+      <stop offset=".82" stop-color="#141914"/>
+      <stop offset="1" stop-color="#828a70"/>
+    </linearGradient>
+    <pattern id="grip" width="5" height="5" patternUnits="userSpaceOnUse">
+      <path d="m0 0 5 5m0-5L0 5" fill="none" stroke="#070b06" stroke-opacity=".7" stroke-width="1.2"/>
+    </pattern>
+    <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse">
+      <circle cx="3" cy="3" r="1.15" fill="#97ab82"/>
+    </pattern>
+    <g id="plate">
+      <path d="M0-112h36a68 112 0 0 1 0 224H0Z" fill="url(#rim)" stroke="#0a0c0a" stroke-width="3"/>
+      <ellipse rx="68" ry="112" fill="url(#face)" stroke="url(#edge)" stroke-width="3"/>
+      <ellipse rx="56" ry="96" fill="#080b09" stroke="#111614" stroke-width="5"/>
+      <ellipse rx="53" ry="92" fill="url(#face)" stroke="#42493e" stroke-width="1.5"/>
+      <ellipse rx="29" ry="48" fill="url(#edge)"/>
+      <ellipse rx="27" ry="46" fill="#10130e"/>
+      <path d="M2-109q45 2 59 68M3 109q-31 0-50-34" fill="none" stroke="#e3ffb6" stroke-width="1.4" opacity=".5"/>
+    </g>
+    <g id="ring">
+      <path d="M0-110h8a68 110 0 0 1 0 220H0a68 110 0 0 0 0-220Z" fill="url(#stripe)"/>
+    </g>
+    <g id="collar">
+      <path d="M0-32h24a20 32 0 0 1 0 64H0Z" fill="url(#steel)" stroke="#151913" stroke-width="2"/>
+      <ellipse rx="20" ry="32" fill="url(#face)" stroke="url(#edge)" stroke-width="2"/>
+    </g>
+    <path id="plus" d="M-6 0H6M0-6V6" stroke="#c3f45b" stroke-width="1.5"/>
+  </defs>
+  <ellipse cx="320" cy="220" rx="317" ry="219" fill="url(#haze)"/>
+  <g transform="translate(320 220) rotate(-24)" fill="none" stroke="#8d9e7e">
+    <ellipse rx="304" ry="148" opacity=".22"/>
+    <ellipse rx="290" ry="137" stroke-dasharray="2 9" opacity=".54"/>
+    <ellipse rx="241" ry="156" opacity=".24"/>
+    <path d="M-308 0H308M0-190V190" stroke-dasharray="4 6" opacity=".28"/>
+  </g>
+  <path d="M75 75h125l-66 113H9zm410 192h139l-60 106H425Z" opacity=".45" fill="url(#dots)"/>
+  <g transform="translate(322 216) skewX(-26)">
+    <path d="M-106-172h91v344h-91zM6-172h91v344H6Z" fill="url(#stripe)"/>
+    <path d="M117-172h10v344h-10z" fill="#d5fc78"/>
+    <path d="M-130-172h-9v344h9z" fill="#c3f45b" opacity=".38"/>
+  </g>
+  <use xlink:href="#plus" x="128" y="110"/>
+  <use xlink:href="#plus" x="521" y="315"/>
+  <use xlink:href="#plus" x="567" y="84"/>
+  <use xlink:href="#plus" x="62" y="324"/>
+  <g fill="none" stroke="#c4fa4f" stroke-linecap="round">
+    <path d="m64 228 93-42m329 80 78-35M94 190l37-17m393 96 72-32" opacity=".66"/>
+    <path d="m88 203 79-36m302 119 66-30" stroke-width="3"/>
+  </g>
+  <g transform="translate(312 219) rotate(-24)">
+    <use xlink:href="#plate" transform="translate(168) scale(.84)"/>
+    <use xlink:href="#ring" transform="translate(178) scale(.84)"/>
+    <use xlink:href="#plate" x="132"/>
+    <use xlink:href="#ring" x="146"/>
+    <use xlink:href="#plate" x="92"/>
+    <use xlink:href="#collar" x="70"/>
+    <rect x="-110" y="-19" width="186" height="38" rx="2" fill="url(#steel)" stroke="#1e231b" stroke-width="2"/>
+    <path d="M-83-18H50v36H-83Z" fill="url(#grip)"/>
+    <path d="M-76-18v36M44-18v36M56-18v36M60-18v36" stroke="#171b16" stroke-width="2"/>
+    <use xlink:href="#collar" x="-115"/>
+    <use xlink:href="#plate" x="-150"/>
+    <use xlink:href="#plate" x="-192"/>
+    <use xlink:href="#ring" x="-176"/>
+    <use xlink:href="#plate" transform="translate(-225) scale(.84)"/>
+    <use xlink:href="#ring" transform="translate(-213) scale(.84)"/>
+    <g transform="translate(-226) scale(.59 1)">
+      <circle r="72" fill="none" stroke="#a5cd55" stroke-width="2.5" stroke-dasharray="101 12"/>
+      <circle r="59" fill="none" stroke="#66705b" stroke-width="8" stroke-dasharray="2 7.27" opacity=".7"/>
+      <circle r="44" fill="url(#steel)"/>
+      <circle r="40" fill="#12160f"/>
+      <circle r="35" fill="url(#face)" stroke="#545d4a" stroke-width="1.6"/>
+      <path transform="translate(-23 -15)" d="M9 3h22l-4 8h-7L10 29H1l10-18H5zm26 0h9L30 29h-9z" fill="#c3f45b"/>
+    </g>
+  </g>
+</svg>

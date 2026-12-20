@@ -94,6 +94,7 @@ pub struct State
 {
     pub id: Option<i64>,
     pub phase_id: i64,
+    pub return_home: bool,
     pub phase_name: String,
     pub date: String,
     pub note: String,
@@ -106,6 +107,18 @@ pub struct State
 
 impl State
 {
+    fn back(&self) -> crate::app::Nav
+    {
+        if self.return_home
+        {
+            crate::app::Nav::Home(crate::app::Tab::Today)
+        }
+        else
+        {
+            crate::app::Nav::Plans
+        }
+    }
+
     pub fn new(
         phase_id: i64,
         phase_name: String,
@@ -116,6 +129,7 @@ impl State
         Self {
             id: None,
             phase_id,
+            return_home: false,
             phase_name,
             date,
             note: String::new(),
@@ -148,6 +162,7 @@ impl State
         Self {
             id: None,
             phase_id,
+            return_home: false,
             phase_name,
             date,
             note: String::new(),
@@ -179,6 +194,7 @@ impl State
         Self {
             id: Some(plan.id),
             phase_id,
+            return_home: false,
             phase_name,
             date: plan.date.clone(),
             note: plan.note.clone(),
@@ -423,9 +439,8 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.plan_form.saving = false;
                 app.today.data = None;
-                app.route = crate::app::Nav::Plans;
                 app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
+                crate::app::navigate(app, app.plan_form.back())
             },
             Err(error) =>
             {
@@ -520,9 +535,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             "2026-10-29",
             &state.date,
             |value| crate::app::Message::PlanForm(Message::Date(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
-        iced::widget::row![
+        crate::ui::action_row([
             crate::ui::ghost_button(
                 text.today_date,
                 crate::app::Message::PlanForm(Message::DateShortcut(0)),
@@ -535,14 +550,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 text.yesterday_date,
                 crate::app::Message::PlanForm(Message::DateShortcut(-1)),
             ),
-        ]
-        .spacing(6),
+        ]),
         crate::ui::text_field(
             text.plan_note,
             "",
             &state.note,
             |value| crate::app::Message::PlanForm(Message::Note(value)),
-            false,
+            crate::keyboard::Kind::Text,
         ),
         crate::ui::pick_field(
             text.filter,
@@ -563,12 +577,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     for (index, item) in state.items.iter().enumerate()
     {
         let card = iced::widget::column![
-            iced::widget::row![
-                iced::widget::text(item.name.as_str())
-                    .size(16)
-                    .font(crate::style::bold())
-                    .color(crate::style::TEXT),
-                iced::widget::space().width(iced::Length::Fill),
+            crate::ui::navigation::title(&item.name, 16),
+            crate::ui::action_row([
                 crate::ui::ghost_button(
                     text.move_up,
                     crate::app::Message::PlanForm(Message::MoveUp(index)),
@@ -581,15 +591,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     common.remove,
                     crate::app::Message::PlanForm(Message::RemoveItem(index)),
                 ),
-            ]
-            .align_y(iced::Alignment::Center),
+            ]),
             iced::widget::row![
                 crate::ui::text_field(
                     common.sets,
                     "3",
                     &item.sets,
                     move |value| crate::app::Message::PlanForm(Message::ItemSets(index, value)),
-                    false,
+                    crate::keyboard::Kind::Integer,
                 )
                 .width(iced::Length::Fill),
                 crate::ui::text_field(
@@ -597,26 +606,26 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     "8",
                     &item.reps,
                     move |value| crate::app::Message::PlanForm(Message::ItemReps(index, value)),
-                    false,
+                    crate::keyboard::Kind::Integer,
                 )
                 .width(iced::Length::Fill),
             ]
             .spacing(8),
             iced::widget::row![
                 crate::ui::text_field(
-                    common.weight,
+                    crate::copy::record::text(app.lang).weight_kg,
                     "",
                     &item.weight,
                     move |value| crate::app::Message::PlanForm(Message::ItemWeight(index, value)),
-                    false,
+                    crate::keyboard::Kind::Decimal,
                 )
                 .width(iced::Length::Fill),
                 crate::ui::text_field(
-                    common.rest,
+                    crate::copy::record::text(app.lang).rest_seconds,
                     "",
                     &item.rest,
                     move |value| crate::app::Message::PlanForm(Message::ItemRest(index, value)),
-                    false,
+                    crate::keyboard::Kind::Integer,
                 )
                 .width(iced::Length::Fill),
             ]
@@ -629,7 +638,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .find(|exercise| exercise.id == item.exercise_id),
             )
             {
-                iced::widget::text(crate::weight::observed_label(
+                iced::widget::text(common.observed_label(
                     &exercise.default_mode,
                     weight,
                     exercise.bar_weight,
@@ -648,47 +657,21 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 "",
                 &item.key_points,
                 move |value| crate::app::Message::PlanForm(Message::ItemKeyPoints(index, value)),
-                false,
+                crate::keyboard::Kind::Text,
             ),
             crate::ui::text_field(
                 text.item_note,
                 "",
                 &item.note,
                 move |value| crate::app::Message::PlanForm(Message::ItemNote(index, value)),
-                false,
+                crate::keyboard::Kind::Text,
             ),
         ]
         .spacing(8);
         content = content.push(crate::ui::flat_card(card));
     }
 
-    if let Some(error) = &state.error
-    {
-        content = content.push(
-            iced::widget::text(error.as_str())
-                .size(13)
-                .color(crate::style::DANGER),
-        );
-    }
-    content = content.push(crate::ui::primary_button_enabled(
-        if state.saving
-        {
-            common.saving
-        }
-        else
-        {
-            common.save
-        },
-        if state.saving
-        {
-            None
-        }
-        else
-        {
-            Some(crate::app::Message::PlanForm(Message::Save))
-        },
-    ));
-    crate::ui::detail_page(
+    crate::ui::form_page(
         app,
         if state.id.is_some()
         {
@@ -698,7 +681,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         {
             text.create_title
         },
-        crate::app::Nav::Plans,
+        state.back(),
         content.into(),
+        crate::ui::form_action(
+            if state.saving
+            {
+                common.saving
+            }
+            else
+            {
+                common.save
+            },
+            state.saving,
+            state.error.as_deref(),
+            crate::app::Message::PlanForm(Message::Save),
+        ),
     )
 }
