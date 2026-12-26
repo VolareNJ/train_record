@@ -239,6 +239,7 @@ pub struct PhaseForm
 /// 4. 拼 HTML：两个分区各一个 <h2> + 表格，active/archived 各自迭代 map
 /// 5. 返回完整页面字符串
 pub async fn list(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -331,7 +332,7 @@ pub async fn list(
             </table>
         <p><a href="/phases/new">创建阶段</a></p>
         <p><a href="/">返回首页</a></p>"#,
-        head = crate::page::page_head("训练阶段"),
+        head = page.start("训练阶段"),
     )))
 }
 
@@ -419,6 +420,7 @@ pub async fn list(
 ///    （表单字段：name 文本、note 文本域、start_date 日期、提交按钮）
 /// 3. 页面里可显示"欢迎，{user.username}"（user 已解构出来）
 pub async fn create_form(
+    page: crate::page::Page,
     axum::extract::State(_state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(_user): crate::handlers::auth::AuthUser,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -435,7 +437,7 @@ pub async fn create_form(
         </form>
         <p><a href="/phases">返回</a></p>
         "#,
-        head = crate::page::page_head("创建训练阶段"),
+        head = page.start("创建训练阶段"),
     )))
 }
 
@@ -650,6 +652,7 @@ pub async fn create(
 ///    → fetch_optional → None 则 Err(NotFound)
 /// 3. 拼表单：value="{phase.name}" 等预填旧值，action="/phases/{phase_id}/edit"
 pub async fn edit_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(phase_id): axum::extract::Path<i64>,
@@ -683,7 +686,7 @@ pub async fn edit_form(
         </form>
         <p><a href="/phases">返回列表</a></p>
         "#,
-        head = crate::page::page_head("编辑训练阶段"),
+        head = page.start("编辑训练阶段"),
         username = user.username,
         phase_name = phase.name,
         phase_note = phase.note,

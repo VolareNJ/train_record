@@ -156,6 +156,7 @@ pub fn mode_display(
 ///    → 无记录 → 未训练
 /// 7. 拼 HTML：阶段信息 + 计划动作列表（每行：动作名/计划值/状态/策略/记录链接）
 pub async fn today(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -186,7 +187,7 @@ pub async fn today(
             <p class="empty-tip">暂无进行中阶段，请先创建</p>
             <p><a href="/phases/new">去创建阶段</a></p>
             <p><a href="/">返回首页</a></p>"#,
-                    head = crate::page::page_head("今日训练"),
+                    head = page.start("今日训练"),
                 )
                 .to_string(),
             ));
@@ -220,7 +221,7 @@ pub async fn today(
             <p class="empty-tip">今天还没有计划</p>
             <p><a href="/phases/{phase_id}/plans/new">去新建今日计划</a></p>
             <p><a href="/">返回首页</a></p>"#,
-                    head = crate::page::page_head("今日训练"),
+                    head = page.start("今日训练"),
                     today_dt = today_dt,
                     phase_id = current_phase.id,
                 )
@@ -306,18 +307,32 @@ pub async fn today(
 
     // 7a. 坚持天数（start_date 为空 → 显示"未设置开始日期"）
     //     julianday 相减 = 自然日差（今天 8/10，开始 8/1 → 9 天）
+    let [
+        title,
+        days,
+        done,
+        logged,
+        pending,
+        strategy,
+        progress,
+        empty,
+    ] = today_text(&page);
     let persist_days = match &current_phase.start_date
     {
-        Some(start_date) => sqlx::query_scalar::<_, i64>(
+        Some(start_date) => sqlx::query_scalar::<_, Option<i64>>(
             "SELECT CAST(julianday('now','localtime') - julianday(?) AS INTEGER)",
         )
         .bind(start_date)
         .fetch_one(&pool)
         .await
-        .map_err(crate::error::AppError::Database)?
-        .to_string(),
-        None => "未设置开始日期".to_string(),
+        .map_err(crate::error::AppError::Database)?,
+        None => None,
     };
+    let total = items_with_records.len();
+    let completed = items_with_records
+        .iter()
+        .filter(|(_, record)| record.as_ref().is_some_and(|record| record.completed))
+        .count();
 
     // 7b. 动作列表行（items_with_records = (计划项, 最近记录) 配对）
     //     【M4 修订：按身体部位分组 + 组间标准排序】
@@ -326,7 +341,6 @@ pub async fn today(
     //     组内顺序 = plan_items 的 sort_order（上面查询已排好）。
     //     组间顺序 = models::BODY_PART_ORDER 常量（背→胸→肩→核心→腿→手臂），
     //     与模板编辑页/计划详情页一致（未收录部位按出现顺序兜底）。
-    //     每个部位渲染一个小节：<h3>部位</h3> + 表格。
     let mut groups: Vec<(String, String)> = Vec::new();
     for ((item, last), last_completed) in items_with_records
         .iter()
@@ -377,33 +391,32 @@ pub async fn today(
                 reps = item.plan_reps.map_or("-".to_string(), |v| v.to_string()),
             )
         };
-        // 整行状态色（任意最近记录：保留黄色草稿态）
-        //   None                → 灰色   #dddddd（未训练）
-        //   Some(rec) 未勾选    → 黄色   #ffe08a（已记录未完成）
-        //   Some(rec) completed → 绿色   #b7e4b0（已完成）
-        //   tr 加 style 背景色，所有 td 一起变色（无位移风险）
-        // 【M5 修订：策略去掉"上次策略："前缀——列头已表明含义】
         // 【bugfix：状态色用"任意最近记录"，策略列只用"已完成记录"】
-        let status_color = match last
+        let (class, status) = match last
         {
-            Some(rec) if rec.completed => "#b7e4b0",
-            Some(_) => "#ffe08a",
-            None => "#dddddd",
+            Some(rec) if rec.completed => ("done", done),
+            Some(_) => ("logged", logged),
+            None => ("pending", pending),
         };
-        // 上次策略列：已完成记录的 strategy（未完成记录不参与参考）
-        //   last_completed = None → 空（哪怕有未完成草稿也不显示）
-        let strategy_ref = last_completed
-            .as_ref()
-            .map(|r| r.strategy.clone())
-            .unwrap_or_default();
+        let strategy_ref = std::fmt::from_fn(|f| {
+            if let Some(record) = last_completed
+                && !record.strategy.is_empty()
+            {
+                write!(
+                    f,
+                    "<small>{strategy}: {}</small>",
+                    crate::page::escape(&record.strategy)
+                )?;
+            }
+            Ok(())
+        });
         let row = format!(
-            "<tr style=\"background-color:{status_color}\"><td>{ex_name}</td><td>{plan_value}</td>\
-             <td>{strategy_ref}</td>\
-             <td><a href=\"/plans/{plan_id}/record/{item_id}\">记录/编辑</a></td></tr>",
-            ex_name = ex_name,
-            plan_value = plan_value,
-            status_color = status_color,
-            strategy_ref = strategy_ref,
+            r#"<a class="exercise-row {class}" href="/plans/{plan_id}/record/{item_id}">
+            <div><strong>{name}</strong><small>{plan}</small>{strategy_ref}</div>
+            <span>{status}</span>{arrow}</a>"#,
+            name = crate::page::escape(&ex_name),
+            plan = crate::page::escape(&plan_value),
+            arrow = crate::page::ARROW,
             plan_id = today_plan.id,
             item_id = item.id,
         );
@@ -416,35 +429,70 @@ pub async fn today(
     let groups =
         crate::models::group_by_body_part(groups.into_iter(), &state.config.body_part_order);
 
-    // 7c. 每组渲染一个小节（<h3>部位名</h3> + 表头 + 行）
-    let grouped_html = groups
-        .iter()
-        .map(|(part, rows)| {
-                format!(
-                "<h3>{part}</h3>\n<table border=\"1\"><tr><th>动作</th><th>计划值</th><th>上次策略</th><th>操作</th></tr>\n{rows}\n</table>",
-                part = part,
-                rows = rows.join("\n"),
-    )
-        })
-        .collect::<Vec<String>>()
-        .join("\n");
-
-    // 7d. 拼整页（风格与 M3 一致：h2 + 分组小节 + 返回链接）
-    // 【M6：PWA 注入 —— manifest + Service Worker 注册】
+    let grouped_html = std::fmt::from_fn(|f| {
+        if groups.is_empty()
+        {
+            return write!(f, r#"<p class="empty-tip">{empty}</p>"#);
+        }
+        for (part, rows) in &groups
+        {
+            write!(f, "<h2>{}</h2>", crate::page::escape(part))?;
+            for row in rows
+            {
+                f.write_str(row)?;
+            }
+        }
+        Ok(())
+    });
+    let duration = std::fmt::from_fn(|f| match persist_days
+    {
+        Some(count) => write!(f, "<span>{count} {days}</span>"),
+        None => Ok(()),
+    });
     Ok(axum::response::Html(format!(
-        r#"
-        {head}
-            <h2>今日训练({today_dt})</h2>
-        <p>阶段：{phase_name} | 已坚持 {persist_days} 天</p>
-        {grouped_html}
-        <p><a href="/">返回首页</a></p>
-        "#,
-        head = crate::page::page_head("今日训练"),
-        today_dt = today_dt,
-        phase_name = current_phase.name,
-        persist_days = persist_days,
-        grouped_html = grouped_html,
+        r#"{head}
+        <h1>{title}</h1>
+        <main class="split">
+            <section class="daily-summary">
+                <div><time>{today_dt}</time>{duration}<h2>{phase_name}</h2><p>{progress}</p></div>
+                <strong class="ring" style="--progress:{percent}%">{completed}/{total}</strong>
+            </section>
+            <section class="workout">{grouped_html}</section>
+        </main>"#,
+        head = page.start(title),
+        percent = completed * 100 / total.max(1),
+        phase_name = crate::page::escape(&current_phase.name),
     )))
+}
+
+fn today_text(page: &crate::page::Page) -> [&'static str; 8]
+{
+    if page.english
+    {
+        [
+            "Today’s workout",
+            "days",
+            "Completed",
+            "Logged",
+            "Not trained",
+            "Last strategy",
+            "Exercises completed",
+            "No exercises in this plan",
+        ]
+    }
+    else
+    {
+        [
+            "今日训练",
+            "天",
+            "已完成",
+            "已记录",
+            "待训练",
+            "上次策略",
+            "已完成动作",
+            "计划中尚无动作",
+        ]
+    }
 }
 
 // ============================================================
@@ -495,6 +543,7 @@ pub async fn today(
 ///   std     = 片重
 /// 观测强度带单位：选 lb 时先 ×0.4536 归一化成 kg 再套公式（M4 修订）
 pub async fn record_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path((plan_id, item_id)): axum::extract::Path<(i64, i64)>,
@@ -616,7 +665,7 @@ pub async fn record_form(
             format!(
                 "{date} | {mode_disp} | {sets}*{reps}<br>\
                  感受：{feeling}<br>策略：{strategy}",
-                date = r.record_date,
+                date = crate::page::escape(&r.record_date),
                 mode_disp = mode_display(
                     &r.mode,
                     r.weight,
@@ -626,22 +675,26 @@ pub async fn record_form(
                 ),
                 sets = r.sets,
                 reps = r.reps,
-                feeling = if r.feeling.is_empty()
-                {
-                    "-".to_string()
-                }
-                else
-                {
-                    r.feeling.clone()
-                },
-                strategy = if r.strategy.is_empty()
-                {
-                    "-".to_string()
-                }
-                else
-                {
-                    r.strategy.clone()
-                },
+                feeling = crate::page::escape(
+                    if r.feeling.is_empty()
+                    {
+                        "-"
+                    }
+                    else
+                    {
+                        &r.feeling
+                    }
+                ),
+                strategy = crate::page::escape(
+                    if r.strategy.is_empty()
+                    {
+                        "-"
+                    }
+                    else
+                    {
+                        &r.strategy
+                    }
+                ),
             )
         })
         .unwrap_or_else(|| "还没有记录，这是第一次！".to_string());
@@ -782,17 +835,11 @@ pub async fn record_form(
     //     页面显示"未设置"提示（见 body-row 的 data 属性）。
 
     // 6d. 拼页面
-    //     【教学：r#"..."# 里不能有裸 { } —— format! 只认命名参数】
-    //     页面底部有 JS（换算器脚本 + 显隐切换），JS 里全是 {}，
-    //     所以 JS 字符串用命名参数 {javascript} 单独传入，
-    //     避免 format! 把 JS 的 {} 当占位符。
     //     body 挂 data-bar-weight（换算器读初始杆重）。
     // 【M5 修订：记录页嵌入最近 180 天趋势图（stats.rs 公共函数复用）】
     //     位置：动作名称下面、上次参考上面。
     //     None（< 2 条记录）→ 表单页不放"记录太少"文案，静默省略图。
-    let chart_section = crate::handlers::stats::exercise_chart_html(&pool, exercise_details.id)
-        .await?
-        .unwrap_or_default();
+    let chart = crate::handlers::stats::trend::load(&pool, user.id, exercise_details.id).await?;
     // 计划值行（模式 + 组数*次数）：单独算好再进模板，
     // 避免 format! 里再套 format!（clippy::format_in_format_args）
     let plan_value_display = format!(
@@ -823,20 +870,23 @@ pub async fn record_form(
             .map_or("-".to_string(), |v| v.to_string()),
     );
     Ok(axum::response::Html(format!(
-        r#"<!DOCTYPE html>
-        <html lang="zh">
-        {head}
+        r#"{head}
         <body data-bar-weight="{bar_weight}">
-        <h2>记录：{ex_name}</h2>        {plan_note_block}{action_note_block}{chart_section}<p>计划值：{plan_value_display}</p>
+        {nav}
+        <h1>记录：{ex_name}</h1>
+        <main class="split">
+        <section class="reference">
+        {plan_note_block}{action_note_block}{chart_section}<p>计划值：{plan_value_display}</p>
         <p>上次参考：{last_ref}</p>
-
-        <form method="post" action="/plans/{plan_id}/record/{item_id}/save">
+        </section>
+        <form class="fields" method="post" action="/plans/{plan_id}/record/{item_id}/save"
+              data-config-url="/exercises/{exercise_id}/config">
             <label>已完成
                 <input type="checkbox" name="completed" value="1"{completed_checked}>
             </label><br>
 
             <label>实际强度
-                <input name="weight" id="weight-input" type="number" step="0.5" value="{prefill_weight}" readonly style="background:#eee; color:#888; cursor:not-allowed;">
+                <input name="weight" id="weight-input" type="number" step="0.5" value="{prefill_weight}" readonly>
             </label><br>
 
             <label>计重方式
@@ -856,13 +906,15 @@ pub async fn record_form(
                     <input id="body-input" type="number" step="0.5" value="{prefill_body_weight}" placeholder="未设置">
                 </label>
             </div>
-            <label>观测强度
+            <label class="observed">观测强度
+                <span>
                 <input id="plate-input" type="number" step="0.5" value="">
                 <select id="unit-select" name="unit">
                     {unit_options}
                 </select>
+                <output id="result" for="plate-input unit-select"></output>
+                </span>
                 </label>
-            <span id="result"></span><br>
 
             <label>组数
                 <input name="sets" type="number" step="1" value="{prefill_sets}">
@@ -870,16 +922,16 @@ pub async fn record_form(
             <label>次数
                 <input name="reps" type="number" step="1" value="{prefill_reps}">
                 </label>
-            <label style="margin-left:0.8em">
+            <label>
                 <input type="checkbox" name="sync_defaults" value="1"> 是否同步
             </label><br>
             <label>休息（秒）
                 <input name="rest" type="number" step="1" value="{prefill_rest}">
             </label><br>
-            <label>感受
+            <label class="full-field">感受
                 <input name="feeling" value="{prefill_feeling}">
             </label><br>
-            <label>下次训练策略
+            <label class="full-field">下次训练策略
                 <input name="strategy" value="{prefill_strategy}">
             </label><br>
             <label>要领
@@ -887,18 +939,17 @@ pub async fn record_form(
             </label><br>
             <button type="submit">保存</button>
         </form>
+        </main>
         <p><a href="/today">返回今日</a></p>
-        <script>
-            {javascript}
-        </script>
-        <script src="/static/weight_converter.js?v=4"></script>
+        <script src="/static/weight_converter.js?v=5"></script>
         </body>
         </html>"#,
-        head = crate::page::page_head("记录"),
-        ex_name = exercise_details.name,
+        head = page.head("记录"),
+        nav = page.nav(),
+        ex_name = crate::page::escape(&exercise_details.name),
         bar_weight = prefill_bar_weight,
         prefill_body_weight = prefill_body_weight,
-        chart_section = chart_section,
+        chart_section = chart.render(&page, false),
         // 【M5 修订：展示计划备注（plans.note）作为训练提醒】
         // 用户建计划时可以写"xxkg晋级赛"、"加深动作行程"这类提醒，
         // 训练时应在记录页看到。有内容才渲染该行，空备注不占位。
@@ -909,8 +960,8 @@ pub async fn record_form(
         else
         {
             format!(
-                r#"<p style="color:#c00;font-weight:bold">计划备注：{note}</p>"#,
-                note = current_plan.note
+                r#"<p class="reminder">计划备注：{note}</p>"#,
+                note = crate::page::escape(&current_plan.note)
             )
         },
         // 【M5 修订：动作级备注（plan_items.plan_note，0004 迁移）】
@@ -918,12 +969,12 @@ pub async fn record_form(
         // 如"深蹲行程深一些"、"硬拉70kg晋级赛"。有内容才渲染，空不占位。
         action_note_block = plan_item
             .plan_note
-            .clone()
+            .as_deref()
             .filter(|n| !n.is_empty())
             .map(|n| {
                 format!(
-                    r#"<p style="color:#c60;font-weight:bold">动作备注：{note}</p>"#,
-                    note = n
+                    r#"<p class="reminder">动作备注：{note}</p>"#,
+                    note = crate::page::escape(n)
                 )
             })
             .unwrap_or_default(),
@@ -950,6 +1001,7 @@ pub async fn record_form(
         last_ref = last_ref,
         plan_id = current_plan.id,
         item_id = plan_item.id,
+        exercise_id = exercise_details.id,
         // 【M7 bugfix：已完成勾选框只回显当日值】
         // 今天还没训练（today_record = None）时不再从 last_record 预填——
         // 上次训练勾没勾跟今天无关，新记录默认未勾选。
@@ -967,44 +1019,9 @@ pub async fn record_form(
         prefill_sets = prefill_sets,
         prefill_reps = prefill_reps,
         prefill_rest = prefill_rest,
-        prefill_feeling = prefill_feeling,
-        prefill_strategy = prefill_strategy,
-        prefill_key_points = prefill_key_points,
-        javascript = "function toggleBarWeight() {
-            var mode = document.getElementById('mode-select').value;
-            document.getElementById('bar-row').style.display =
-                (mode === 'bar') ? '' : 'none';
-            document.getElementById('body-row').style.display =
-                (mode === 'support') ? '' : 'none';
-            // M6 修订：计重配置选择即同步动作库。
-            // 用户改模式/杆重/单位 → 立即 POST 到 /exercises/{id}/config
-            // 不用等保存记录——改了就生效（单一事实来源 = 动作库）。
-            var cfg = new URLSearchParams();
-            cfg.set('mode', mode);
-            cfg.set('bar_weight', document.getElementById('bar-input').value);
-            cfg.set('unit', document.getElementById('unit-select').value);
-            fetch('/exercises/{ex_id}/config', {{
-                method: 'POST',
-                headers: {{ 'Content-Type': 'application/x-www-form-urlencoded' }},
-                body: cfg.toString()
-            }});
-    }
-        function syncUnit() {
-            var cfg = new URLSearchParams();
-            cfg.set('mode', document.getElementById('mode-select').value);
-            cfg.set('bar_weight', document.getElementById('bar-input').value);
-            cfg.set('unit', document.getElementById('unit-select').value);
-            fetch('/exercises/{ex_id}/config', {{
-                method: 'POST',
-                headers: {{ 'Content-Type': 'application/x-www-form-urlencoded' }},
-                body: cfg.toString()
-            }});
-    }
-        document.getElementById('bar-input').addEventListener('input', toggleBarWeight);
-        document.getElementById('unit-select').addEventListener('input', syncUnit);
-        document.getElementById('mode-select').addEventListener('input', toggleBarWeight);
-        toggleBarWeight();"
-            .replace("{ex_id}", &exercise_details.id.to_string()),
+        prefill_feeling = crate::page::escape(&prefill_feeling),
+        prefill_strategy = crate::page::escape(&prefill_strategy),
+        prefill_key_points = crate::page::escape(&prefill_key_points),
     )))
 }
 

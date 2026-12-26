@@ -1,5 +1,6 @@
 pub mod calendar;
 pub mod navigation;
+pub mod progress;
 
 pub type El<'a> = iced::Element<'a, crate::app::Message>;
 
@@ -71,19 +72,20 @@ fn page_shell<'a>(
             | crate::app::Nav::ExerciseStats
     );
     let max_width = if wide && two_columns { 1080 } else { 720 };
-    let header = centered(
+    let header = iced::widget::container(centered(
         iced::widget::container(navigation::header(app, title, back)).max_width(max_width),
-    );
+    ))
+    .style(|_| iced::widget::container::background(crate::style::CHROME));
     let mut main = iced::widget::column![]
-        .spacing(20)
+        .spacing(18)
         .width(iced::Length::Fill);
     if wide && back.is_none()
     {
-        main = main.push(navigation::title(title, 28));
+        main = main.push(navigation::title(title, 30));
     }
     let main = main
         .push(content)
-        .padding([if wide { 28 } else { 16 }, app.gutter()])
+        .padding([if wide { 26 } else { 16 }, app.gutter()])
         .max_width(max_width);
     let mut root = iced::widget::column![header, horizontal_divider(), scroll(centered(main)),];
     if let Some(message) = app.toast.as_deref()
@@ -156,7 +158,7 @@ pub fn section_title<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El
 {
     iced::widget::text(label)
         .font(crate::style::bold())
-        .size(17)
+        .size(18)
         .color(crate::style::TEXT)
         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
         .into()
@@ -182,7 +184,7 @@ pub fn group_label<'a>(label: impl iced::widget::text::IntoFragment<'a>) -> El<'
     iced::widget::row![
         iced::widget::text(label)
             .font(crate::style::bold())
-            .size(14)
+            .size(15)
             .color(crate::style::PRIMARY),
         horizontal_divider(),
     ]

@@ -132,7 +132,7 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
             if wide { 18 } else { 21 },
             if active
             {
-                crate::style::PRIMARY
+                crate::style::INK
             }
             else
             {
@@ -140,7 +140,20 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
             },
         );
         let text = iced::widget::text(label)
-            .size(if wide || short { 14 } else { 12 })
+            .size(
+                if wide
+                {
+                    15
+                }
+                else if short && app.window_size.width >= 360.0
+                {
+                    14
+                }
+                else
+                {
+                    12
+                },
+            )
             .font(
                 if active
                 {
@@ -182,7 +195,7 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
     });
     let row = iced::widget::row(items)
         .width(iced::Length::Fill)
-        .spacing(if wide { 4 } else { 2 });
+        .spacing(if wide { 6 } else { 3 });
     if wide
     {
         super::centered(iced::widget::container(row).max_width(600))
@@ -191,7 +204,7 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
     {
         iced::widget::container(row)
             .padding([if short { 2 } else { 6 }, 8])
-            .style(|_| iced::widget::container::background(crate::style::SURFACE))
+            .style(|_| iced::widget::container::background(crate::style::CHROME))
             .into()
     }
 }

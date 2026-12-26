@@ -1,9 +1,10 @@
 pub const BG: iced::Color = iced::color!(0x0e1011);
-pub const SURFACE: iced::Color = iced::color!(0x191c1d);
-pub const SURFACE_2: iced::Color = iced::color!(0x212526);
-pub const SURFACE_3: iced::Color = iced::color!(0x313638);
-pub const BORDER: iced::Color = iced::color!(0x414748);
-pub const BORDER_SOFT: iced::Color = iced::color!(0x2c3031);
+pub const CHROME: iced::Color = iced::color!(0x141816);
+pub const SURFACE: iced::Color = iced::color!(0x1b201e);
+pub const SURFACE_2: iced::Color = iced::color!(0x242b28);
+pub const SURFACE_3: iced::Color = iced::color!(0x343e39);
+pub const BORDER: iced::Color = iced::color!(0x48534e);
+pub const BORDER_SOFT: iced::Color = iced::color!(0x303933);
 pub const TEXT: iced::Color = iced::color!(0xf4f6f3);
 pub const MUTED: iced::Color = iced::color!(0xb4bcb9);
 pub const SUBTLE: iced::Color = iced::color!(0x929c99);
@@ -12,6 +13,7 @@ pub const PRIMARY_LIGHT: iced::Color = iced::color!(0xd1f986);
 pub const PRIMARY_DARK: iced::Color = iced::color!(0xa6d643);
 pub const INK: iced::Color = iced::color!(0x172009);
 pub const SUCCESS: iced::Color = iced::color!(0x68dfbd);
+pub const WEIGHT: iced::Color = iced::color!(0x86c8ff);
 pub const DANGER: iced::Color = iced::color!(0xff8a86);
 pub const WARN: iced::Color = iced::color!(0xffc572);
 
@@ -141,7 +143,7 @@ pub fn nav_button(
     move |theme, status| {
         if active
         {
-            solid_button(PRIMARY.scale_alpha(0.10), PRIMARY)
+            primary_button(theme, status)
         }
         else
         {
@@ -168,7 +170,7 @@ pub fn card(_theme: &iced::Theme) -> iced::widget::container::Style
 
 pub fn hero_card(_theme: &iced::Theme) -> iced::widget::container::Style
 {
-    panel(iced::color!(0x20271b), iced::color!(0x3b482e), 18.0)
+    panel(iced::color!(0x202b20), iced::color!(0x3b5030), 20.0)
 }
 
 pub fn card_flat(_theme: &iced::Theme) -> iced::widget::container::Style
@@ -185,8 +187,8 @@ pub fn badge(color: iced::Color) -> impl Fn(&iced::Theme) -> iced::widget::conta
 {
     move |_| iced::widget::container::Style {
         text_color: Some(color),
-        background: Some(color.scale_alpha(0.11).into()),
-        border: iced::border::rounded(8),
+        background: Some(color.scale_alpha(0.10).into()),
+        border: iced::border::rounded(9),
         ..Default::default()
     }
 }
@@ -267,7 +269,7 @@ pub fn list_button(
 {
     let (background, edge) = match status
     {
-        iced::widget::button::Status::Hovered => (SURFACE_2, BORDER),
+        iced::widget::button::Status::Hovered => (SURFACE_2, PRIMARY.scale_alpha(0.44)),
         iced::widget::button::Status::Pressed => (SURFACE_3, PRIMARY),
         _ => (SURFACE, BORDER_SOFT),
     };
@@ -304,9 +306,19 @@ pub fn calendar_day(
 ) -> impl Fn(&iced::Theme, iced::widget::button::Status) -> iced::widget::button::Style
 {
     move |theme, status| {
+        if active && today
+        {
+            return primary_button(theme, status);
+        }
         let base = if active
         {
-            primary_button(theme, status)
+            let alpha = match status
+            {
+                iced::widget::button::Status::Hovered => 0.24,
+                iced::widget::button::Status::Pressed => 0.32,
+                _ => 0.12,
+            };
+            solid_button(PRIMARY.scale_alpha(alpha), PRIMARY_LIGHT)
         }
         else
         {
@@ -318,7 +330,7 @@ pub fn calendar_day(
         iced::widget::button::Style {
             border: if today
             {
-                border(if active { TEXT } else { PRIMARY }, 12.0)
+                border(PRIMARY, 12.0)
             }
             else
             {

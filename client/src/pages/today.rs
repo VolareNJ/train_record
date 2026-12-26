@@ -99,27 +99,25 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         );
     };
 
-    let mut summary = iced::widget::column![
-        iced::widget::row![
-            crate::icon::Icon::Calendar.draw(17, crate::style::PRIMARY),
-            iced::widget::text(today.date.as_str())
-                .size(15)
-                .color(crate::style::PRIMARY_LIGHT)
-                .width(iced::Length::Fill),
-            crate::ui::badge(common.days_text(phase.days), crate::style::PRIMARY_LIGHT),
-        ]
-        .align_y(iced::Alignment::Center)
-        .spacing(8),
-        crate::ui::navigation::title(&phase.name, if app.is_compact() { 22 } else { 26 }),
+    let date = iced::widget::row![
+        crate::icon::Icon::Calendar.draw(17, crate::style::PRIMARY),
+        iced::widget::text(today.date.as_str())
+            .size(16)
+            .font(crate::style::medium())
+            .color(crate::style::PRIMARY_LIGHT)
+            .width(iced::Length::Fill),
+        crate::ui::badge(common.days_text(phase.days), crate::style::PRIMARY_LIGHT),
     ]
-    .spacing(14);
+    .align_y(iced::Alignment::Center)
+    .spacing(8);
+    let title = crate::ui::navigation::title(&phase.name, if app.is_compact() { 22 } else { 27 });
 
     let Some(plan) = &today.plan
     else
     {
         return crate::ui::split(
             app,
-            crate::ui::hero_card(summary),
+            crate::ui::hero_card(iced::widget::column![date, title].spacing(16)),
             crate::ui::empty_card(
                 text.plan_missing,
                 text.plan_missing_hint,
@@ -131,7 +129,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         );
     };
 
-    if !plan.items.is_empty()
+    let total = plan.items.len();
+    let mut summary = iced::widget::column![date].spacing(12);
+    if total == 0
+    {
+        summary = summary.push(title);
+    }
+    else
     {
         let completed = plan
             .items
@@ -142,34 +146,25 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .is_some_and(|record| record.completed && record.record_date == today.date)
             })
             .count();
-        let total = plan.items.len();
         summary = summary.push(
-            iced::widget::column![
-                iced::widget::row![
-                    iced::widget::text(text.progress)
-                        .size(14)
-                        .color(crate::style::MUTED)
-                        .width(iced::Length::Fill),
-                    iced::widget::text(completed)
-                        .font(crate::style::bold())
-                        .size(21)
-                        .color(crate::style::PRIMARY),
-                    iced::widget::text("/").size(16).color(crate::style::SUBTLE),
-                    iced::widget::text(total)
-                        .font(crate::style::bold())
-                        .size(16),
+            iced::widget::row![
+                iced::widget::column![
+                    title,
+                    iced::widget::row![
+                        crate::icon::Icon::Check.draw(16, crate::style::PRIMARY),
+                        iced::widget::text(text.progress)
+                            .size(14)
+                            .color(crate::style::MUTED),
+                    ]
+                    .spacing(5)
+                    .align_y(iced::Alignment::Center),
                 ]
-                .spacing(6)
-                .align_y(iced::Alignment::Center),
-                iced::widget::progress_bar(0.0..=total as f32, completed as f32)
-                    .girth(7)
-                    .style(|_| iced::widget::progress_bar::Style {
-                        background: crate::style::BORDER.into(),
-                        bar: crate::style::PRIMARY.into(),
-                        border: iced::border::rounded(4),
-                    }),
+                .width(iced::Length::Fill)
+                .spacing(10),
+                crate::ui::progress::ring(completed, total, app),
             ]
-            .spacing(8),
+            .spacing(12)
+            .align_y(iced::Alignment::Center),
         );
     }
     let mut overview = iced::widget::column![crate::ui::hero_card(summary)].spacing(12);
@@ -214,22 +209,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         )));
         for item in items
         {
-            let status = match item
+            let (label, color) = match item
                 .last_record
                 .as_ref()
                 .filter(|record| record.record_date == today.date)
             {
-                Some(record) if record.completed => iced::widget::row![
-                    crate::icon::Icon::Check.draw(17, crate::style::SUCCESS),
-                    iced::widget::text(text.trained)
-                        .size(13)
-                        .color(crate::style::SUCCESS)
-                ]
-                .align_y(iced::Alignment::Center)
-                .spacing(3)
-                .into(),
-                Some(_) => crate::ui::badge(text.draft, crate::style::WARN),
-                None => crate::ui::badge(text.untrained, crate::style::MUTED),
+                Some(record) if record.completed => (text.trained, crate::style::SUCCESS),
+                Some(_) => (text.draft, crate::style::WARN),
+                None => (text.untrained, crate::style::MUTED),
             };
             let observed = item
                 .plan_weight
@@ -257,13 +244,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                         .color(crate::style::TEXT)
                         .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                         .width(iced::Length::Fill),
-                    status,
+                    crate::ui::badge(label, color),
                     crate::icon::Icon::Next.draw(16, crate::style::SUBTLE),
                 ]
                 .spacing(8)
                 .align_y(iced::Alignment::Center),
                 iced::widget::text(plan_line)
-                    .size(14)
+                    .size(15)
+                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
                     .color(crate::style::MUTED),
             ]
             .spacing(8);

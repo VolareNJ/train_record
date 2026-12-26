@@ -103,19 +103,53 @@ pub struct CreateUserForm
 /// 教训：本地开发用 curl 测试页面，curl 不渲染只显示 body，
 /// 看不到 text/plain 的问题；只有在浏览器里打开才发现。
 /// 这也是为什么教学注释说 M2 换 askama 模板（自动处理类型）。
-pub async fn login_page() -> axum::response::Html<String>
+pub async fn login_page(page: crate::page::Page) -> axum::response::Html<String>
 {
+    let [title, hint, username, password, submit] = login_text(&page);
     axum::response::Html(format!(
-        r#"
-        {head}
-        <form method="post" action="/login">
-          <label>用户名 <input name="username" required></label><br>
-          <label>密码 <input name="password" type="password" required></label><br>
-          <button type="submit">登录</button>
-        </form>
-        "#,
-        head = crate::page::page_head("登录"),
+        r#"{head}
+        <main class="login">
+            <div class="art" aria-hidden="true">{art}</div>
+            <form method="post" action="/login">
+                <h1>{title}</h1>
+                <p>{hint}</p>
+                <label>{username}
+                    <input name="username" autocomplete="username" autocapitalize="none" required>
+                </label>
+                <label>{password}
+                    <input name="password" type="password" autocomplete="current-password" required>
+                </label>
+                <button type="submit">{submit} {arrow}</button>
+            </form>
+        </main>"#,
+        head = page.start(title),
+        art = crate::page::DUMBBELL,
+        arrow = crate::page::ARROW,
     ))
+}
+
+fn login_text(page: &crate::page::Page) -> [&'static str; 5]
+{
+    if page.english
+    {
+        [
+            "Sign in to Train Record",
+            "Use the account provided by your administrator.",
+            "Username",
+            "Password",
+            "Sign in",
+        ]
+    }
+    else
+    {
+        [
+            "登录训练记录",
+            "请用管理员所授账号登录",
+            "用户名",
+            "密码",
+            "登录",
+        ]
+    }
 }
 
 // ============================================================
@@ -657,6 +691,7 @@ pub async fn require_user(
 ///    .collect::<Vec<_>>().join("\n")
 /// 5. 用 format! 拼完整 HTML 页面返回
 pub async fn admin_users(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -697,10 +732,7 @@ pub async fn admin_users(
         .join("\n");
 
     Ok(axum::response::Html(format!(
-        r#"<!DOCTYPE html>
-                <html lang="zh">
-                <head>{head}</head>
-                <body>
+        r#"{head}
                 <h1>用户管理</h1>
                 <table border="1">
                     <tr><th>ID</th><th>用户名</th><th>角色</th></tr>
@@ -716,7 +748,7 @@ pub async fn admin_users(
                 <p><a href="/">返回首页</a></p>
             </body>
             </html>"#,
-        head = crate::page::page_head("用户管理"),
+        head = page.start("用户管理"),
         user_rows = user_vec,
     )))
 }

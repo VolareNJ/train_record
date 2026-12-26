@@ -26,11 +26,11 @@
 // 【教学：本文件用到的导入】
 // 和 record.rs（M4）对比：
 //   - 不需要 Form（没有表单提交）
-//   - 新增 Json 不需要（不返回 API JSON），但需要 serde_json::to_string
-//     （把图表数据序列化成字符串注入页面 JS 变量）
 //   - 新增 Path<String>（日期是字符串 'YYYY-MM-DD'，不是 i64）
 //   - HashMap：动作 id → 名字索引（M3/M4 同款模式）
 //   - calc::{epley_1rm, wathan_mrm}：M5 第 1 步写的纯函数，这里用上
+
+pub(crate) mod trend;
 
 // ============================================================
 // 【教学：M5 核心认知 —— "记录"的两种查询口径】
@@ -63,6 +63,7 @@
 /// 6. 按动作查看：checkbox 控制显隐（默认收起）+ 部位筛选
 /// 7. 空态：一条记录都没有 → 引导去今日页
 pub async fn history(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Query(query): axum::extract::Query<CalQuery>,
@@ -80,19 +81,17 @@ pub async fn history(
     .await
     .map_err(crate::error::AppError::Database)?;
 
-    // 空态：一条记录都没有 → 引导去今日页
+    let copy = history_text(&page);
     if non_empty_train_dts.is_empty()
     {
-        return Ok(axum::response::Html(
-            format!(
-                r#"{head}
-            <h2>历史回顾</h2>
-            <p>还没有训练记录，去<a href="/today">今日页</a>开始第一次训练吧</p>
-            <p><a href="/">返回首页</a></p>"#,
-                head = crate::page::page_head("历史回顾"),
-            )
-            .to_string(),
-        ));
+        return Ok(axum::response::Html(format!(
+            r#"{head}<h1>{title}</h1>
+            <p class="empty-tip">{empty}<br><a class="primary" href="/today">{today}</a></p>"#,
+            head = page.start(copy.title),
+            title = copy.title,
+            empty = copy.empty,
+            today = copy.today,
+        )));
     }
 
     // 【M5 修订：目标年月 —— query 参数优先，默认当前年月】
@@ -131,7 +130,12 @@ pub async fn history(
     part_list.sort();
     let ex_part_options = part_list
         .iter()
-        .map(|p| format!(r#"<option value="{p}">{p}</option>"#, p = p))
+        .map(|p| {
+            format!(
+                r#"<option value="{p}">{p}</option>"#,
+                p = crate::page::escape(p)
+            )
+        })
         .collect::<Vec<String>>()
         .join("\n");
     // 动作列表：每个动作一个链接（data-part 供 JS 部位筛选）
@@ -139,10 +143,11 @@ pub async fn history(
         .iter()
         .map(|ex| {
             format!(
-                r#"<div class="ex-row" data-part="{part}"><a href="/exercises/{id}/stats">{name}</a></div>"#,
-                part = ex.body_part,
+                r#"<div class="ex-row" data-part="{part}"><a href="/exercises/{id}/stats">{name}<small>{part}</small>{arrow}</a></div>"#,
+                part = crate::page::escape(&ex.body_part),
                 id = ex.id,
-                name = ex.name,
+                name = crate::page::escape(&ex.name),
+                arrow = crate::page::ARROW,
     )
         })
         .collect::<Vec<String>>()
@@ -162,6 +167,7 @@ pub async fn history(
         .map(|y| {
             format!(
                 r#"<option value="{y}"{sel}>{y}</option>"#,
+                y = crate::page::escape(y),
                 sel = if *y == target_year { " selected" } else { "" },
             )
         })
@@ -172,7 +178,7 @@ pub async fn history(
         .map(|m| {
             let mm = format!("{m:02}");
             format!(
-                r#"<option value="{mm}"{sel}>{mm}月</option>"#,
+                r#"<option value="{mm}"{sel}>{mm}</option>"#,
                 sel = if mm == target_month { " selected" } else { "" },
             )
         })
@@ -208,7 +214,6 @@ pub async fn history(
     // 日历单元格：1..=目标月天数，每 7 格换一行
     //   【M5 修订：颜色填充替代 ● 标记】
     //   - 有记录的日子 → 绿色背景 + 链接到 /history/{date}
-    //   - 无记录 → 灰色背景（视觉上"空"更直观）
     // {day:02} = 零填充两位数（08-03 的"03"）
     // 【bugfix：换行按 (day + lead_offset) 计数 —— 与表头周一对齐】
     let cells = (1..=days_in_month)
@@ -216,24 +221,22 @@ pub async fn history(
             let date_str = format!("{target_ym}-{day:02}");
             let is_train_day = non_empty_train_dts.iter().any(|dt| dt == &date_str);
             let cell = if is_train_day
-{
-            format!(
-                    r#"<td style="background-color:#b7e4b0"><a href="/history/{date_str}">{day}</a></td>"#
-    )
-    }
+            {
+                format!(r#"<td><a href="/history/{date_str}">{day}</a></td>"#)
+            }
             else
-{
-                format!(r#"<td style="background-color:#dddddd">{day}</td>"#)
-};
+            {
+                format!("<td>{day}</td>")
+            };
             // 每 7 格换行；最后一天恰好整行时不多插空行
             if (day + lead_offset) % 7 == 0 && day != days_in_month
-{
+            {
                 format!("{cell}</tr><tr>")
-    }
+            }
             else
-{
+            {
                 cell
-    }
+            }
         })
         .collect::<String>();
 
@@ -242,38 +245,48 @@ pub async fn history(
     //   训练日列表已移除，页面只剩日历 + 动作列表，直接展示即可。
     Ok(axum::response::Html(format!(
         r#"{head}
-            <h2>历史回顾</h2>
-        <p>年份：
+        <h1>{title}</h1>
+        <main class="split">
+        <section class="panel">
+        <div class="toolbar"><h2>{calendar}</h2>
+        <label>{year}
         <select id="cal-year-filter" onchange="changeCalMonth()">
             {year_options}
-        </select>
-        月份：
+        </select></label>
+        <label>{month}
         <select id="cal-month-filter" onchange="changeCalMonth()">
             {month_options}
-        </select></p>
-        <h3>日历</h3>
-        <table border="1">
-        <tr><th>一</th><th>二</th><th>三</th><th>四</th><th>五</th><th>六</th><th>日</th></tr>
+        </select></label></div>
+        <table class="calendar">
+        <tr>{weekdays}</tr>
         <tr>{lead_cells}{cells}</tr>
         </table>
-        <h3>按动作查看</h3>
-        <p>部位：
+        </section>
+        <section class="panel">
+        <div class="toolbar"><h2>{by_exercise}</h2>
+        <label>{part}
         <select id="ex-part-filter" onchange="filterExByPart()">
-            <option value="">全部</option>
+            <option value="">{all}</option>
             {ex_part_options}
-        </select></p>
+        </select></label></div>
         <div id="ex-list-rows">{ex_links}</div>
-        <p><a href="/">返回首页</a></p>
+        </section></main>
         <script>
             {javascript}
         </script>"#,
-        head = crate::page::page_head("历史回顾"),
-        cells = cells,
-        lead_cells = lead_cells,
-        ex_part_options = ex_part_options,
-        ex_links = ex_links,
-        year_options = year_options,
-        month_options = month_options,
+        head = page.start(copy.title),
+        title = copy.title,
+        calendar = copy.calendar,
+        year = copy.year,
+        month = copy.month,
+        weekdays = std::fmt::from_fn(|f| {
+            copy.weekdays
+                .iter()
+                .try_for_each(|day| write!(f, "<th>{day}</th>"))
+        }),
+        by_exercise = copy.by_exercise,
+        part = copy.part,
+        all = copy.all,
         javascript = r#"function filterExByPart(){
             var part = document.getElementById('ex-part-filter').value;
             document.querySelectorAll('#ex-list-rows .ex-row').forEach(function(row){
@@ -286,6 +299,54 @@ pub async fn history(
             if (y && m) { window.location.href = '/history?year=' + y + '&month=' + m; }
         }"#,
     )))
+}
+
+struct HistoryText
+{
+    title: &'static str,
+    empty: &'static str,
+    today: &'static str,
+    calendar: &'static str,
+    year: &'static str,
+    month: &'static str,
+    weekdays: [&'static str; 7],
+    by_exercise: &'static str,
+    part: &'static str,
+    all: &'static str,
+}
+
+fn history_text(page: &crate::page::Page) -> HistoryText
+{
+    if page.english
+    {
+        HistoryText {
+            title: "Training history",
+            empty: "No training records yet",
+            today: "Today’s workout",
+            calendar: "Calendar",
+            year: "Year",
+            month: "Month",
+            weekdays: ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"],
+            by_exercise: "By exercise",
+            part: "Body part",
+            all: "All",
+        }
+    }
+    else
+    {
+        HistoryText {
+            title: "历史回顾",
+            empty: "尚无训练记录",
+            today: "今日训练",
+            calendar: "日历",
+            year: "年份",
+            month: "月份",
+            weekdays: ["一", "二", "三", "四", "五", "六", "日"],
+            by_exercise: "按动作查看",
+            part: "部位",
+            all: "全部",
+        }
+    }
 }
 
 // ============================================================
@@ -319,6 +380,7 @@ pub async fn history(
 ///    （无效记录 weight/reps <= 0 时公式返回 0，页面显示 "-"）
 /// 6. 顶部返回历史首页链接；该天无记录 → 空态"这一天没有训练记录"
 pub async fn history_day(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(date): axum::extract::Path<String>,
@@ -402,15 +464,26 @@ pub async fn history_day(
     //   你写的后端逻辑（校验 + 查询 + 索引 + 1RM 预计算）到这里为止。】
     // 标题用校验解析出的 yyyy/mm/dd——既展示给用户，又"用上"了校验结果。
 
-    // 空态：该天没有记录
+    let [title, empty, exercise, rest_label, points] = day_text(&page);
+    let [
+        _,
+        back,
+        _,
+        _,
+        observed_label,
+        weight_label,
+        volume,
+        feeling_label,
+        strategy_label,
+    ] = stats_text(&page);
     if rows_raw.is_empty()
     {
         return Ok(axum::response::Html(format!(
             r#"{head}
-            <h2>{date} 训练记录</h2>
-            <p>这一天没有训练记录</p>
-            <p><a href="/history">返回历史回顾</a></p>"#,
-            head = crate::page::page_head("训练记录"),
+            <h1>{date} {title}</h1>
+            <p class="empty-tip">{empty}</p>
+            <p><a href="/history">{back}</a></p>"#,
+            head = page.start(title),
         )));
     }
 
@@ -455,15 +528,15 @@ pub async fn history_day(
                 <td><a href="/exercises/{ex_id}/stats">{name}</a></td>
                 <td>{observed}</td>
                 <td>{weight}kg</td>
-                <td>{sets}组*{reps}次</td>
-                <td>{rest}秒</td>
-                <td>{rm_text}</td>
-                <td>{feeling}</td>
-                <td>{strategy}</td>
-                <td>{key_points}</td>
+                <td>{sets}*{reps}</td>
+                <td data-label="{rest_label}">{rest}</td>
+                <td data-label="1RM">{rm_text}</td>
+                <td data-label="{feeling_label}">{feeling}</td>
+                <td data-label="{strategy_label}">{strategy}</td>
+                <td data-label="{points}">{key_points}</td>
                 </tr>"#,
                     ex_id = ex_id,
-                    name = name,
+                    name = crate::page::escape(name),
                     observed = crate::handlers::record::mode_display(
                         mode,
                         *weight,
@@ -476,9 +549,9 @@ pub async fn history_day(
                     reps = reps,
                     rest = rest,
                     rm_text = rm_text,
-                    feeling = feeling,
-                    strategy = strategy,
-                    key_points = key_points,
+                    feeling = crate::page::escape(feeling),
+                    strategy = crate::page::escape(strategy),
+                    key_points = crate::page::escape(key_points),
                 );
                 (part.clone(), row)
             },
@@ -491,8 +564,14 @@ pub async fn history_day(
         .iter()
         .map(|(part, rows)| {
             format!(
-                "<h3>{part}</h3>\n<table border=\"1\"><tr><th>动作</th><th>观测强度</th><th>重量</th><th>组*次</th><th>休息</th><th>1RM(Epley)</th><th>感受</th><th>策略</th><th>要领</th></tr>\n{rows}\n</table>",
-                part = part,
+                r#"<h3>{part}</h3>
+                <div class="table-wrap responsive"><table class="records day">
+                    <thead><tr><th>{exercise}</th><th>{observed_label}</th><th>{weight_label}</th><th>{volume}</th>
+                    <th>{rest_label}</th><th>1RM (Epley)</th><th>{feeling_label}</th>
+                    <th>{strategy_label}</th><th>{points}</th></tr></thead>
+                    <tbody>{rows}</tbody>
+                </table></div>"#,
+                part = crate::page::escape(part),
                 rows = rows.join("\n"),
     )
         })
@@ -501,17 +580,36 @@ pub async fn history_day(
 
     Ok(axum::response::Html(format!(
         r#"{head}
-            <h2>{date} 训练记录</h2>
+            <a class="back" href="/history">{back}</a>
+            <h1>{date} {title}</h1>
         {grouped_html}
-            <p><a href="/history">返回历史回顾</a></p>"#,
-        head = crate::page::page_head("训练记录"),
+        "#,
+        head = page.start(title),
     )))
+}
+
+fn day_text(page: &crate::page::Page) -> [&'static str; 5]
+{
+    if page.english
+    {
+        [
+            "Workout",
+            "No records for this day",
+            "Exercise",
+            "Rest (s)",
+            "Key points",
+        ]
+    }
+    else
+    {
+        ["训练记录", "当日无训练记录", "动作", "休息（秒）", "要领"]
+    }
 }
 
 // ============================================================
 // 第三部分：动作详情页（GET /exercises/{id}/stats） M5 重点
 // ============================================================
-/// 某动作全部历史：表格 + 重量/1RM 折线图（Chart.js）
+/// 某动作全部历史：表格 + 重量/1RM 折线图
 ///
 /// 【教学：本页是 M5 的"渐进超负荷观察窗口"】
 ///   表格看单次记录细节；折线图看长期趋势：
@@ -529,26 +627,8 @@ pub async fn history_day(
 ///    （ 这里不需要 user_id 条件：第 2 步已验证动作归属，
 ///    exercise_id 已确定属于当前用户；records 表本身没有 user_id 列）
 /// 4. 表格渲染：日期 | 重量 | 组×次 | 1RM(Epley) | 感受 | 策略
-/// 5. 折线图数据：遍历记录生成两个数组
-///    - 标签：record_date 列表
-///    - 重量点：weight 列表
-///    - 1RM 点：epley_1rm(weight, reps) 列表
-/// 6. 数据注入（M4 §10.3 同款模式——数据单一来源）：
-///    serde_json::to_string 序列化后注入页面 JS 变量：
-///    let chart_json = serde_json::to_string(&points)?;
-///    → format!(r#"var CHART_POINTS = {chart_json};"#)
-///    Chart.js CDN：<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-///    然后 <script> 里用 CHART_POINTS 画两条线
-///    （X 轴 label 用日期字符串，Chart.js 按数组顺序画即可）
-/// 7. 记录数 < 2 → 不画图，提示"记录太少，攒几次训练再看趋势"
-///    无记录 → 空态"这个动作还没有记录"
-///
-/// 【教学：为什么 JSON 注入而不是页面内嵌 JS 数组？】
-///   Rust 端拼 JS 数组字面量容易出错（引号转义、数字格式），
-///   serde_json 序列化是"机器生成的合法 JSON"，
-///   前端直接 var CHART_POINTS = [...] 就是合法 JS——
-///   这就是 M4_bugfix_notes §10.3 的"数据注入 vs 手写"。
 pub async fn exercise_stats(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(id): axum::extract::Path<i64>,
@@ -578,15 +658,7 @@ pub async fn exercise_stats(
     .map_err(crate::error::AppError::Database)?
     .into_iter()
     .map(|rec| {
-        let one_rm = crate::calc::epley_1rm(rec.weight, rec.reps);
-        let two_rm = if rec.reps > 2 && crate::calc::wathan_mrm(one_rm, 2) > rec.weight
-        {
-            crate::calc::wathan_mrm(one_rm, 2)
-        }
-        else
-        {
-            rec.weight
-        };
+        let [_, one_rm, two_rm] = trend::values(rec.weight, rec.reps);
         let three_rm = if rec.reps > 3 && crate::calc::wathan_mrm(one_rm, 3) > rec.weight
         {
             crate::calc::wathan_mrm(one_rm, 3)
@@ -616,20 +688,26 @@ pub async fn exercise_stats(
     .into_iter()
     .collect();
 
-    // —— 以下为渲染部分（HTML/JS 拼接，老师代写）——
-    // 【教学：M4_bugfix_notes §6 约定——前端 DOM/Chart.js 部分 vibe coding 不补课。
-    //   你写的后端逻辑（归属验证 + 查询 + 1RM/2RM/3RM 计算）到这里为止。】
-
-    // 空态：一条记录都没有
+    let [
+        title,
+        back,
+        empty,
+        date,
+        observed,
+        weight,
+        volume,
+        feeling,
+        strategy,
+    ] = stats_text(&page);
     if all_records.is_empty()
     {
         return Ok(axum::response::Html(format!(
             r#"{head}
-            <h2>{name} 的历史记录</h2>
-            <p>这个动作还没有记录</p>
-            <p><a href="/history">返回历史回顾</a></p>"#,
-            head = crate::page::page_head("动作历史"),
-            name = exercise.name,
+            <a class="back" href="/history">{back}</a>
+            <h1>{name}</h1>
+            <p class="empty-tip">{empty}</p>"#,
+            head = page.start(title),
+            name = crate::page::escape(&exercise.name),
         )));
     }
 
@@ -655,14 +733,14 @@ pub async fn exercise_stats(
                 <td>{date}</td>
                 <td>{observed}</td>
                 <td>{weight}kg</td>
-                <td>{sets}组*{reps}次</td>
-                <td>{one}</td>
-                <td>{two}</td>
-                <td>{three}</td>
-                <td>{feeling}</td>
-                <td>{strategy}</td>
+                <td>{sets}*{reps}</td>
+                <td data-label="1RM">{one}</td>
+                <td data-label="2RM">{two}</td>
+                <td data-label="3RM">{three}</td>
+                <td data-label="{feeling_label}">{feeling}</td>
+                <td data-label="{strategy_label}">{strategy}</td>
                 </tr>"#,
-                date = rec.record_date,
+                date = crate::page::escape(&rec.record_date),
                 observed = crate::handlers::record::mode_display(
                     &rec.mode,
                     rec.weight,
@@ -676,137 +754,62 @@ pub async fn exercise_stats(
                 one = fmt(one_rm),
                 two = fmt(two_rm),
                 three = fmt(three_rm),
-                feeling = rec.feeling,
-                strategy = rec.strategy,
+                feeling_label = feeling,
+                strategy_label = strategy,
+                feeling = crate::page::escape(&rec.feeling),
+                strategy = crate::page::escape(&rec.strategy),
             )
         })
         .collect::<String>();
 
-    // 【M5 修订：图表抽取公共函数 exercise_chart_html（三个页面复用）】
-    // 原内联的 labels/weights/one_rms/two_rms + serde_json 注入代码
-    // 抽到文件底部的公共函数，时间范围改为最近 180 天。
-    // None（记录 < 2 条）→ 显示提示文案。
-    let chart_section = match exercise_chart_html(&pool, id).await?
-    {
-        Some(html) => html,
-        None => "<p>记录太少，攒几次训练再看趋势</p>".to_string(),
-    };
-
+    let chart = trend::load(&pool, user.id, id).await?;
     Ok(axum::response::Html(format!(
         r#"{head}
-            <h2>{name} 的历史记录</h2>
-        <table border="1">
-        <tr><th>日期</th><th>观测强度</th><th>重量</th><th>组*次</th><th>1RM</th><th>2RM</th><th>3RM</th>
-        <th>感受</th><th>策略</th></tr>
-        {rows}
-        </table>
+        <a class="back" href="/history">{back}</a>
+        <h1><a href="/exercises/{id}">{name}</a></h1>
         {chart_section}
-            <p><a href="/history">返回历史回顾</a></p>"#,
-        head = crate::page::page_head("动作历史"),
-        name = exercise.name,
+        <h2>{title}</h2>
+        <div class="table-wrap responsive"><table class="records">
+        <thead><tr><th>{date}</th><th>{observed}</th><th>{weight}</th><th>{volume}</th>
+        <th>1RM</th><th>2RM</th><th>3RM</th><th>{feeling}</th><th>{strategy}</th></tr></thead>
+        <tbody>{rows}</tbody>
+        </table></div>"#,
+        head = page.start(title),
+        name = crate::page::escape(&exercise.name),
+        chart_section = chart.render(&page, true),
     )))
 }
 
-// ============================================================
-// 【M5 修订：公共图表函数 —— 三个页面复用】
-// ============================================================
-/// 生成某动作最近 180 天的"重量 / 1RM / 2RM"三折线图 HTML
-/// （Chart.js CDN + serde_json 注入；records < 2 条 → 返回 None）
-///
-/// 【教学：为什么抽公共函数？】
-/// 需求是三个页面显示同一张图：动作详情 / 记录表单 / 动作编辑表单。
-/// 如果复制粘贴三份，改图表样式（颜色/线宽/时间范围）就要改三处，
-/// 必然漂移（补课笔记 §10.3：数据/样式单一来源）。
-/// 抽一个函数，三处调用——这就是"单一事实来源"的代码版。
-///
-/// 【教学：canvas id 唯一性】
-/// 图表 JS 靠 getElementById 找 canvas，同一页面只有一个 canvas，
-/// 固定 id 即可（本函数生成的图永远叫 trendChart）。
-///
-/// 时间范围：最近 180 天
-///   WHERE record_date >= date('now', 'localtime', '-180 days')
-///   边界含 180 天前当天（SQLite 日期运算，不引入 chrono）。
-///
-/// 返回：
-///   - Some(html)：>= 2 条记录，返回完整图表 HTML
-///   - None：< 2 条记录（或查询出错前），由调用方决定显示什么提示
-pub async fn exercise_chart_html(
-    pool: &sqlx::SqlitePool,
-    exercise_id: i64,
-) -> Result<Option<String>, crate::error::AppError>
+fn stats_text(page: &crate::page::Page) -> [&'static str; 9]
 {
-    // 查最近 180 天记录（日期升序，折线图时间轴）
-    let records = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records
-        WHERE exercise_id = ?
-        AND record_date >= date('now', 'localtime', '-180 days')
-        ORDER BY record_date ASC, id",
-    )
-    .bind(exercise_id)
-    .fetch_all(pool)
-    .await
-    .map_err(crate::error::AppError::Database)?;
-
-    // < 2 条 → 无趋势可画，返回 None
-    if records.len() < 2
+    if page.english
     {
-        return Ok(None);
+        [
+            "Exercise history",
+            "Back to history",
+            "No records yet",
+            "Date",
+            "Observed",
+            "Weight",
+            "Sets*reps",
+            "Feeling",
+            "Strategy",
+        ]
     }
-
-    // 图表数据：三条线 + 日期标签（函数式提取，与 exercise_stats 旧逻辑一致）
-    let labels: Vec<String> = records.iter().map(|rec| rec.record_date.clone()).collect();
-    let weights: Vec<f64> = records.iter().map(|rec| rec.weight).collect();
-    let one_rms: Vec<f64> = records
-        .iter()
-        .map(|rec| crate::calc::epley_1rm(rec.weight, rec.reps))
-        .collect();
-    let two_rms: Vec<f64> = records
-        .iter()
-        .map(|rec| {
-            let one_rm = crate::calc::epley_1rm(rec.weight, rec.reps);
-            // 与 exercise_stats 同款钳制：估算 2RM 低于实际重量 → 用实际值
-            if rec.reps > 2 && crate::calc::wathan_mrm(one_rm, 2) > rec.weight
-            {
-                crate::calc::wathan_mrm(one_rm, 2)
-            }
-            else
-            {
-                rec.weight
-            }
-        })
-        .collect();
-
-    let chart_json = serde_json::to_string(&serde_json::json!({
-        "labels": labels,
-        "weight": weights,
-        "one_rm": one_rms,
-        "two_rm": two_rms,
-    }))
-    .map_err(|e| crate::error::AppError::Other(e.to_string()))?;
-
-    Ok(Some(format!(
-        r#"<div style="max-width:700px;margin:16px auto">
-        <canvas id="trendChart"></canvas></div>
-        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
-        <script>
-        const CHART_POINTS = {chart_json};
-        new Chart(document.getElementById('trendChart'), {{
-            type: 'line',
-            data: {{
-                labels: CHART_POINTS.labels,
-                datasets: [
-                    {{ label: '重量(kg)', data: CHART_POINTS.weight,
-                       borderColor: '#2196f3', tension: 0.2 }},
-                    {{ label: '1RM(Epley)', data: CHART_POINTS.one_rm,
-                       borderColor: '#e91e63', tension: 0.2 }},
-                    {{ label: '2RM(Wathan)', data: CHART_POINTS.two_rm,
-                       borderColor: '#4caf50', tension: 0.2 }}
-                ]
-            }},
-            options: {{ responsive: true }}
-        }});
-        </script>"#
-    )))
+    else
+    {
+        [
+            "动作历史",
+            "返回历史回顾",
+            "尚无训练记录",
+            "日期",
+            "观测强度",
+            "重量",
+            "组*次",
+            "感受",
+            "策略",
+        ]
+    }
 }
 
 // ============================================================

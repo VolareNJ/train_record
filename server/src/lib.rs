@@ -47,7 +47,7 @@ pub mod db; // SQLite 连接池 + 迁移
 pub mod error; // 页面层统一错误类型（HTTP 语义：302/422/500）
 pub mod handlers; // 页面层（SSR）：查库 + 拼 HTML
 pub mod models; // 领域模型（与数据库表一一对应）
-pub mod page; // 页面公共片段（如 page_head）
+pub mod page;
 
 // ============================================================
 // 【教学：应用状态 (AppState)】重点概念，多看几遍

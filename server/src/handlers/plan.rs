@@ -142,6 +142,7 @@
 /// 3. 查模板：SELECT * FROM templates WHERE phase_id = ?
 /// 4. 拼 HTML：表格列出模板名 + 操作链接（编辑/删除/查看计划入口）
 pub async fn list_templates(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(phase_id): axum::extract::Path<i64>,
@@ -207,12 +208,12 @@ pub async fn list_templates(
                 <form method="post" action="/templates/{tmp_id}/sort?dir=down"
                 style="display:inline"><button type="submit">↓</button></form>
                 </td>
-                <td><a href="/templates/{tmp_id}/edit">编辑</a></td>
-                <td><form method="post" action="/templates/{tmp_id}/delete"
+                <td><a href="/templates/{tmp_id}/edit">编辑</a>
+                <form method="post" action="/templates/{tmp_id}/delete"
                 style="display:inline"><button type="submit">删除</button></form></td>
                 </tr>"#,
                     tmp_id = item.id,
-                    tmp_name = item.name
+                    tmp_name = crate::page::escape(&item.name)
                 )
             })
             .collect::<Vec<String>>()
@@ -225,13 +226,13 @@ pub async fn list_templates(
                 {head}
                 <h2>训练模板</h2>
                 {archived_note}
-                    <table border="1"><tr><th>名称</th><th>排序</th><th>操作</th></tr>
+                    <table class="templates"><tr><th>名称</th><th>排序</th><th>操作</th></tr>
                         {tmp_content}
                     </table>
                 <p><a href="/phases/{phase_id}/templates/new">创建训练模板</a></p>
                 <p><a href="/">返回首页</a></p>
             "#,
-        head = crate::page::page_head("训练模板"),
+        head = page.start("训练模板"),
         archived_note = archived_note,
         tmp_content = template_ret,
         phase_id = phase_ret.id
@@ -262,6 +263,7 @@ pub async fn list_templates(
 /// 3. 查全部动作：SELECT * FROM exercises WHERE user_id = ?（供勾选）
 /// 4. 拼 HTML：表单 + 动作勾选列表（checkbox）+ 提交按钮
 pub async fn template_create_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(phase_id): axum::extract::Path<i64>,
@@ -325,12 +327,12 @@ pub async fn template_create_form(
                 {head}
         <h2>创建训练模板</h2>
         <form method="post" action="/phases/{phase_id}/templates">
-            模板名：<input name="name"><br>
-            部位筛选：
+            <label>模板名 <input name="name"></label><br>
+            <label>部位筛选
             <select id="part_filter" onchange="filterByPart('exercise_list')">
                 <option value="">全部</option>
                 {part_options}
-            </select><br>
+            </select></label><br>
             <div id="exercise_list">
                 {checkbox_rows}
             </div>
@@ -341,7 +343,7 @@ pub async fn template_create_form(
             {javascript}
         </script>
             "#,
-        head = crate::page::page_head("创建训练模板"),
+        head = page.start("创建训练模板"),
         phase_id = phase_ret.id,
         part_options = part_options,
         checkbox_rows = checkbox_rows,
@@ -487,6 +489,7 @@ pub async fn template_create(
 ///    + ↑↓ + 删除）+ 添加动作区 + 保存
 ///      动作数据嵌入 JSON（EX_OPTIONS），JS 的 addRow 克隆行模板
 pub async fn template_edit_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(template_id): axum::extract::Path<i64>,
@@ -644,10 +647,10 @@ pub async fn template_edit_form(
         <h2>编辑训练模板</h2>
         <form method="post" action="/templates/{template_id}/edit">
             模板名：<input name="name" value="{name}" required><br>
-            <table border="1">
+            <div class="table-wrap"><table>
                 <tr><th>动作</th><th>排序</th><th>操作</th></tr>
                 {item_rows}
-                    </table>
+            </table></div>
             <button type="submit">保存</button>
         </form>
         <p>添加动作：
@@ -764,7 +767,7 @@ pub async fn template_edit_form(
                 }}
         </script>
             "#,
-        head = crate::page::page_head("编辑训练模板"),
+        head = page.start("编辑训练模板"),
         template_id = template_id,
         name = current_template.name,
         phase_id = current_template.phase_id,
@@ -988,6 +991,7 @@ pub async fn template_delete(
 /// 3. 查计划：SELECT * FROM plans WHERE phase_id = ? ORDER BY date DESC
 /// 4. 拼 HTML：表格列出日期 + 备注 + 操作（详情/编辑/删除）
 pub async fn list_plans(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(phase_id): axum::extract::Path<i64>,
@@ -1101,10 +1105,8 @@ pub async fn list_plans(
             let date_str = format!("{target_ym}-{day:02}");
             let cell = match plan_date_map.get(&date_str)
             {
-                Some(pid) => format!(
-                    r#"<td style="background-color:#b7e4b0"><a href="/plans/{pid}">{day}</a></td>"#
-                ),
-                None => format!(r#"<td style="background-color:#dddddd">{day}</td>"#),
+                Some(pid) => format!(r#"<td><a href="/plans/{pid}">{day}</a></td>"#),
+                None => format!("<td>{day}</td>"),
             };
             if (day + lead_offset) % 7 == 0 && day != days_in_month
             {
@@ -1132,7 +1134,7 @@ pub async fn list_plans(
             {month_options}
         </select></p>
         <h3>日历（绿色 = 有计划）</h3>
-            <table border="1">
+            <table class="calendar">
         <tr><th>一</th><th>二</th><th>三</th><th>四</th><th>五</th><th>六</th><th>日</th></tr>
         <tr>{lead_cells}{cells}</tr>
                     </table>
@@ -1146,7 +1148,7 @@ pub async fn list_plans(
                 }}
         </script>
             "#,
-        head = crate::page::page_head("训练计划"),
+        head = page.start("训练计划"),
         archived_note = archived_note,
         year_options = year_options,
         month_options = month_options,
@@ -1179,6 +1181,7 @@ pub async fn list_plans(
 /// 3. 查模板列表（供下拉）+ 查全部动作（供勾选）
 /// 4. 拼 HTML
 pub async fn plan_create_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(phase_id): axum::extract::Path<i64>,
@@ -1283,12 +1286,12 @@ pub async fn plan_create_form(
                 {head}
         <h2>新建当日计划</h2>
         <form method="post" action="/phases/{phase_id}/plans">
-            日期：<input type="date" name="date" value="{today}"><br>
-            备注：<input name="note" value=""><br>
-            模板：<select name="template_id" id="template_id" onchange="toggleManualExercises()">
+            <label>日期 <input type="date" name="date" value="{today}"></label><br>
+            <label>备注 <input name="note" value=""></label><br>
+            <label>模板 <select name="template_id" id="template_id" onchange="toggleManualExercises()">
                 <option value="">（不选模板，手动选动作）</option>
                 {template_rows}
-            </select><br>
+            </select></label><br>
             <div id="manual_exercises">
                 动作（不选模板时手动勾选）：<br>
             部位筛选：
@@ -1305,7 +1308,7 @@ pub async fn plan_create_form(
             {javascript}
         </script>
             "#,
-        head = crate::page::page_head("新建当日计划"),
+        head = page.start("新建当日计划"),
         phase_id = phase_id,
         today = today,
         template_rows = template_rows,
@@ -1572,6 +1575,7 @@ pub async fn plan_create(
 ///   - 下方"添加动作"区：身体部位下拉 + 动作下拉 + 添加按钮（JS addRow）
 ///   - 动作数据以 JSON 嵌入（EX_OPTIONS），JS 动态加行
 pub async fn plan_detail(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(plan_id): axum::extract::Path<i64>,
@@ -1938,12 +1942,12 @@ pub async fn plan_detail(
                 {head}
         <h2>编辑计划（{plan_date}）</h2>
         <form method="post" action="/plans/{plan_id}/edit">
-            日期：<input type="date" name="date" value="{plan_date}">
-            备注：<input name="note" value="{plan_note}" size="30"><br><br>
-            <table border="1">
+            <label>日期 <input type="date" name="date" value="{plan_date}"></label>
+            <label>备注 <input name="note" value="{plan_note}" size="30"></label>
+            <div class="table-wrap"><table class="plan-items">
                 <tr><th>动作</th><th>备注</th><th>实际强度</th><th>计重方式</th><th>杆重/支撑</th><th>观测强度换算</th><th>组数</th><th>次数</th><th>休息(秒)</th><th>要领</th><th>操作</th></tr>
                 {item_rows}
-                    </table>
+            </table></div>
             <button type="submit">保存</button>
         </form>
         <p>添加动作：
@@ -1960,16 +1964,16 @@ pub async fn plan_detail(
         <hr>
         <form method="post" action="/plans/{plan_id}/delete"
             onsubmit="return confirm('确定删除该计划？训练记录会保留（解除关联）')">
-            <button type="submit" style="color:#c00">删除本计划</button>
+            <button type="submit">删除本计划</button>
         </form>
         <script>
             {javascript}
         </script>
             "#,
-        head = crate::page::page_head("编辑计划"),
+        head = page.start("编辑计划"),
         plan_id = current_plan.id,
         plan_date = current_plan.date,
-        plan_note = current_plan.note,
+        plan_note = crate::page::escape(&current_plan.note),
         phase_id = current_plan.phase_id,
         part_options = part_options,
         ex_options = ex_options,
@@ -1977,7 +1981,7 @@ pub async fn plan_detail(
         javascript = r#"var EX_OPTIONS = __EX_DATA__;
                 /* 【M5 修订：全局体重注入（users.body_weight，首页维护）】
                  * addRow 动态新行的 body input 与逆换算兜底都用它。 */
-                var BODY_WEIGHT = __BODY_WEIGHT__;
+                var BODY_WEIGHT = '__BODY_WEIGHT__';
             /* 上移/下移：页面级动态 form（不能直接嵌 <tr> 里，HTML 解析器会忽略） */
                 function submitMove(url){
                 var f = document.createElement('form');
@@ -2170,6 +2174,11 @@ pub async fn plan_detail(
     }
                 function setupRow(exId){
                 var sel = document.getElementById('mode-' + exId);
+                const row = sel.closest('tr');
+                const headers = row.closest('table').rows[0].cells;
+                Array.from(row.cells).forEach((cell, index) => {
+                    cell.dataset.label = headers[index].textContent;
+                });
                 syncModeRow(exId);
                 /* 【M8 bugfix：单位预填不再被 localStorage 覆盖】
                  * 旧逻辑：savedUnit 有值就覆盖 unit 下拉 → 用户上次手动切过

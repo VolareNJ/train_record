@@ -260,10 +260,21 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .align_y(iced::Alignment::Center)
             .spacing(8),
             crate::ui::action_row([
-                crate::ui::secondary_button(
-                    text.stats,
-                    crate::app::Message::Library(Message::Stats(exercise.id)),
-                ),
+                iced::widget::button(crate::ui::centered(
+                    iced::widget::row![
+                        crate::icon::Icon::Chart.draw(17, crate::style::PRIMARY),
+                        iced::widget::text(text.stats)
+                            .size(14)
+                            .color(crate::style::PRIMARY_LIGHT),
+                    ]
+                    .align_y(iced::Alignment::Center)
+                    .spacing(6)
+                    .height(44),
+                ))
+                .padding([0, 8])
+                .style(crate::style::secondary_button)
+                .on_press(crate::app::Message::Library(Message::Stats(exercise.id)))
+                .into(),
                 crate::ui::secondary_button(
                     common.edit,
                     crate::app::Message::Library(Message::Edit(exercise.id)),

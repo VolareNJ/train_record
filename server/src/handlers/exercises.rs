@@ -158,6 +158,7 @@ pub struct ExerciseForm
 /// 3. Vec<Exercise> → 表格行 HTML（map → collect → join）
 /// 4. 返回页面（含"创建动作"链接）
 pub async fn list(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Query(query): axum::extract::Query<ListQuery>,
@@ -183,7 +184,10 @@ pub async fn list(
         {
             ""
         };
-        format!(r#"<option value="{p}"{sel}>{p}</option>"#, p = p, sel = sel)
+        format!(
+            r#"<option value="{p}"{sel}>{p}</option>"#,
+            p = crate::page::escape(p)
+        )
     })
     .collect::<Vec<String>>()
     .join("\n");
@@ -203,9 +207,11 @@ pub async fn list(
             "SELECT exercise_id,
          MAX(record_date) AS last_date,
          CAST(julianday('now','localtime') - julianday(MAX(record_date)) AS INTEGER) AS days_ago
-         FROM records
+         FROM records r JOIN exercises e ON r.exercise_id = e.id
+         WHERE e.user_id = ?
          GROUP BY exercise_id",
         )
+        .bind(user.id)
         .fetch_all(&pool)
         .await
         .map_err(crate::error::AppError::Database)?
@@ -233,83 +239,72 @@ pub async fn list(
     .await
     .map_err(crate::error::AppError::Database)?;
 
-    let query_ret_rows = if exercises.is_empty()
-    {
-        r#"<tr><td colspan="8" class="empty-tip">还没有动作，先创建一个吧</td></tr>"#.to_string()
-    }
-    else
-    {
-        exercises
-    .iter()
-            .map(|e| {
-                // 【M6 修订：最后训练两列】无记录 → "-"
-                let (last_date, days_ago) = last_train_map
-                    .get(&e.id)
-                    .cloned()
-                    .unwrap_or_else(|| ("-".to_string(), -1));
-                let days_text = if days_ago < 0
-{
-                    "-".to_string()
-}
-                else if days_ago == 0
-{
-                    "今天".to_string()
-}
-        else
-{
-                    format!("{days_ago}")
-};
-                format!(
-                    "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td>\
-                     <td>{}</td><td>{}</td>\
-                     <td><a href=\"/exercises/{}/edit\">编辑</a>\
-                     <a href=\"/exercises/{}\">详情</a>\
-                     <form method=\"post\" action=\"/exercises/{}/delete\" style=\"display:inline\">\
-                     <button type=\"submit\">删除</button></form></td></tr>",
-                    e.name,
-                    e.body_part,
-                    // 显示中文（M6 清理：lb2kg 历史值已迁移归正，不再需要兜底）
-                    match e.default_mode.as_str()
-{
-                        "bar" => "杠铃",
-                        "support" => "支撑",
-                        "std" => "标准",
-                        other => other,
-                    },
-                    e.default_sets,
-                    e.default_reps,
-                    last_date,
-                    days_text,
-                    e.id,
-                    e.id,
-                    e.id
-    )
-    })
-    .collect::<Vec<String>>()
-            .join("\n")
-    };
+    let copy = text(&page);
+    let [title, filter, all, create, empty] = copy.library;
+    let [name, part, mode, volume, last, days, actions] = copy.columns;
+    let [edit, detail, delete] = copy.actions;
+    let rows = std::fmt::from_fn(|f| {
+        if exercises.is_empty()
+        {
+            return write!(
+                f,
+                r#"<tr><td colspan="7" class="empty-tip">{empty}</td></tr>"#
+            );
+        }
+        for exercise in &exercises
+        {
+            let (date, ago) = last_train_map
+                .get(&exercise.id)
+                .map_or(("-", -1), |(date, days)| (date.as_str(), *days));
+            let elapsed = std::fmt::from_fn(|f| match ago
+            {
+                ..0 => f.write_str("-"),
+                0 => f.write_str(copy.today),
+                _ => write!(f, "{ago}"),
+            });
+            write!(
+                f,
+                r#"<tr>
+                <td><a href="/exercises/{id}">{name}</a></td><td>{part}</td><td>{mode}</td>
+                <td data-label="{volume}">{sets}*{reps}</td>
+                <td data-label="{last}">{date}</td><td data-label="{days}">{elapsed}</td>
+                <td><a href="/exercises/{id}/edit">{edit}</a>
+                    <a href="/exercises/{id}">{detail}</a>
+                    <form method="post" action="/exercises/{id}/delete">
+                    <button type="submit">{delete}</button></form></td></tr>"#,
+                id = exercise.id,
+                name = crate::page::escape(&exercise.name),
+                part = crate::page::escape(&exercise.body_part),
+                mode = crate::page::escape(copy.mode(&exercise.default_mode)),
+                sets = exercise.default_sets,
+                reps = exercise.default_reps,
+                date = crate::page::escape(date),
+            )?;
+        }
+        Ok(())
+    });
 
     Ok(axum::response::Html(format!(
         r#"
         {head}
-        <h1>动作库</h1>
+        <div class="toolbar">
+        <h1>{title}</h1>
         <form method="get" action="/exercises">
-            部位筛选：
+            <label>{filter}
             <select name="body_part" onchange="this.form.submit()">
-                <option value="">全部</option>
+                <option value="">{all}</option>
                 {part_options}
-            </select>
+            </select></label>
         </form>
-        <table border="1">
-            <tr><th>名称</th><th>部位</th><th>模式</th><th>组数</th><th>次数</th><th>最后训练</th><th>距今(天)</th><th>操作</th></tr>
-            {query_ret_rows}
-        </table>
-        <p><a href="/exercises/new">创建动作</a></p>
-        <p><a href="/">返回首页</a></p>
+        <a class="primary" href="/exercises/new">{create}</a>
+        </div>
+        <div class="table-wrap responsive"><table class="library">
+            <thead><tr><th>{name}</th><th>{part}</th><th>{mode}</th><th>{volume}</th>
+            <th>{last}</th><th>{days}</th><th>{actions}</th></tr></thead>
+            <tbody>{rows}</tbody>
+        </table></div>
         "#,
-        head = crate::page::page_head("动作库"),
-        part_options = part_options,
-        query_ret_rows = query_ret_rows,
+        head = page.start(title),
     )))
 }
 
@@ -393,6 +388,7 @@ pub async fn list(
 ///    页面底部放 <script> 切换显隐
 /// 4. 返回链接 /exercises
 pub async fn create_form(
+    page: crate::page::Page,
     axum::extract::State(_state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(_user): crate::handlers::auth::AuthUser,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -401,7 +397,7 @@ pub async fn create_form(
         r#"
         {head}
         <h1>创建训练动作</h1>
-        <form method="post" action="/exercises">
+        <form class="fields" method="post" action="/exercises">
             <label>动作名称
                 <input name="name" required>
             </label><br>
@@ -459,7 +455,7 @@ pub async fn create_form(
             toggleBarWeight();
         </script>
         "#,
-        head = crate::page::page_head("创建训练动作"),
+        head = page.start("创建训练动作"),
     )))
 }
 
@@ -665,6 +661,7 @@ pub async fn create(
 ///    textarea 旧值放标签间，action 带 {exercise_id}
 /// 4. JS 用命名参数（javascript = "..."）传给 format!，避开 {} 冲突
 pub async fn edit_form(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(exercise_id): axum::extract::Path<i64>,
@@ -685,16 +682,14 @@ pub async fn edit_form(
     // 【M5 修订：编辑页嵌入最近 180 天趋势图（stats.rs 公共函数复用）】
     //     位置：编辑训练动作标题下面、动作名称上面。
     //     None（< 2 条记录）→ 编辑页不放"记录太少"文案，静默省略图。
-    let chart_section = crate::handlers::stats::exercise_chart_html(&pool, exercise_id)
-        .await?
-        .unwrap_or_default();
+    let chart = crate::handlers::stats::trend::load(&pool, user.id, exercise_id).await?;
 
     Ok(axum::response::Html(format!(
         r#"
         {head}
         <h1>编辑训练动作</h1>
         {chart_section}
-        <form method="post" action="/exercises/{exercise_id}/edit">
+        <form class="fields" method="post" action="/exercises/{exercise_id}/edit">
             <label>动作名称
                 <input name="name" required value="{current_name}">
             </label><br>
@@ -736,13 +731,13 @@ pub async fn edit_form(
             {javascript}
         </script>
         "#,
-        head = crate::page::page_head("编辑训练动作"),
-        chart_section = chart_section,
+        head = page.start("编辑训练动作"),
+        chart_section = chart.render(&page, false),
         exercise_id = exercise_id,
-        current_name = record_to_edit.name,
+        current_name = crate::page::escape(&record_to_edit.name),
         current_sets = record_to_edit.default_sets,
         current_reps = record_to_edit.default_reps,
-        current_key_points = record_to_edit.key_points,
+        current_key_points = crate::page::escape(&record_to_edit.key_points),
         body_part_options = ["胸", "背", "腿", "肩", "手臂", "核心"]
             .iter()
             .map(|part| {
@@ -1045,24 +1040,91 @@ pub async fn delete(
     Ok(axum::response::Redirect::to("/exercises"))
 }
 
-// ============================================================
-// 动作详情（GET /exercises/{id}）—— M5 占位
-// ============================================================
-/// 显示单个动作的详细信息（M5 扩展为图表/历史，先占位）
-///
-/// 【教学：detail 为什么现在只占位？】
-/// M2 的动作库只需要 CRUD + 筛选。动作详情页的真正价值是
-/// "这个动作的历史表现"（趋势图、最大重量等）——那需要 M4 的记录
-/// 数据，现在没有。所以先返回最简单的信息页，M5 再扩展。
-/// 这就是"占位实现"：接口先立住（路由、签名、返回类型定型），
-/// 内容后续填充，避免以后改接口。
-///
-/// 【实现步骤】（老师实现）
-/// 1. 签名：State + AuthUser + Path(exercise_id)
-/// 2. 查这一行：SELECT * FROM exercises WHERE id = ? AND user_id = ?
-///    → fetch_optional → None 则 Err(NotFound)
-/// 3. 返回信息页：动作名 + 全部字段
+struct Text
+{
+    library: [&'static str; 5],
+    columns: [&'static str; 7],
+    actions: [&'static str; 3],
+    modes: [&'static str; 3],
+    detail: [&'static str; 4],
+    defaults: [&'static str; 3],
+    today: &'static str,
+    unset: &'static str,
+}
+
+impl Text
+{
+    fn mode<'a>(&self, value: &'a str) -> &'a str
+    {
+        match value
+        {
+            "bar" => self.modes[0],
+            "support" => self.modes[1],
+            "std" => self.modes[2],
+            other => other,
+        }
+    }
+}
+
+fn text(page: &crate::page::Page) -> Text
+{
+    if page.english
+    {
+        Text {
+            library: [
+                "Exercises",
+                "Filter",
+                "All",
+                "New exercise",
+                "No exercises yet",
+            ],
+            columns: [
+                "Name",
+                "Body part",
+                "Mode",
+                "Sets*reps",
+                "Last trained",
+                "Days ago",
+                "Actions",
+            ],
+            actions: ["Edit", "Details", "Delete"],
+            modes: ["Barbell", "Assisted", "Standard"],
+            detail: [
+                "Exercise details",
+                "Back to exercises",
+                "History",
+                "Key points",
+            ],
+            defaults: ["Default mode", "Bar weight", "Sets*reps"],
+            today: "Today",
+            unset: "Not set",
+        }
+    }
+    else
+    {
+        Text {
+            library: ["动作库", "部位筛选", "全部", "创建动作", "尚无动作"],
+            columns: [
+                "名称",
+                "部位",
+                "模式",
+                "组数*次数",
+                "最后训练",
+                "距今(天)",
+                "操作",
+            ],
+            actions: ["编辑", "详情", "删除"],
+            modes: ["杠铃", "支撑", "标准"],
+            detail: ["动作详情", "返回动作库", "动作历史", "要领"],
+            defaults: ["默认模式", "默认杆重", "默认组数*次数"],
+            today: "今天",
+            unset: "未设置",
+        }
+    }
+}
+
 pub async fn detail(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     axum::extract::Path(exercise_id): axum::extract::Path<i64>,
@@ -1080,32 +1142,46 @@ pub async fn detail(
     .map_err(crate::error::AppError::Database)?
     .ok_or_else(|| crate::error::AppError::NotFound("动作不存在".to_string()))?;
 
+    let chart = crate::handlers::stats::trend::load(&pool, user.id, exercise_id).await?;
+    let copy = text(&page);
+    let [title, back, history, points] = copy.detail;
+    let [mode, bar, volume] = copy.defaults;
     Ok(axum::response::Html(format!(
-        r#"
-        {head}
-        <h1>动作详情</h1>
-        <p>名称：{name}</p>
-        <p>部位：{body_part}</p>
-        <p>默认模式：{default_mode}</p>
-        <p>默认杆重：{bar_weight}</p>
-        <p>默认组数：{default_sets}</p>
-        <p>默认次数：{default_reps}</p>
-        <p>要领：{key_points}</p>
-        <p><a href="/exercises">返回列表</a></p>
-        "#,
-        head = crate::page::page_head("动作详情"),
-        name = exercise.name,
-        body_part = exercise.body_part,
-        default_mode = match exercise.default_mode.as_str()
-        {
-            "bar" => "杠铃",
-            "support" => "支撑",
-            "std" => "标准",
-            other => other,
-        },
+        r#"{head}
+        <a class="back" href="/exercises">{back}</a>
+        <div class="toolbar">
+            <h1>{name}</h1>
+            <a class="secondary" href="/exercises/{exercise_id}/edit">{edit}</a>
+            <a class="primary" href="/exercises/{exercise_id}/stats">{history}{arrow}</a>
+        </div>
+        <dl class="metrics specs panel">
+            <div><dt>{part}</dt><dd>{body_part}</dd></div>
+            <div><dt>{mode}</dt><dd>{default_mode}</dd></div>
+            <div><dt>{bar}</dt><dd>{bar_weight} kg</dd></div>
+            <div><dt>{volume}</dt><dd>{default_sets}*{default_reps}</dd></div>
+        </dl>
+        {trend}
+        <section class="panel notes"><h2>{points}</h2><p>{key_points}</p></section>"#,
+        head = page.start(title),
+        edit = copy.actions[0],
+        part = copy.columns[1],
+        name = crate::page::escape(&exercise.name),
+        body_part = crate::page::escape(&exercise.body_part),
+        default_mode = crate::page::escape(copy.mode(&exercise.default_mode)),
         bar_weight = exercise.bar_weight,
         default_sets = exercise.default_sets,
         default_reps = exercise.default_reps,
-        key_points = exercise.key_points,
+        key_points = crate::page::escape(
+            if exercise.key_points.is_empty()
+            {
+                copy.unset
+            }
+            else
+            {
+                &exercise.key_points
+            }
+        ),
+        trend = chart.render(&page, true),
+        arrow = crate::page::ARROW,
     )))
 }

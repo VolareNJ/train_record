@@ -85,7 +85,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .unwrap_or(app.stats.name.as_str());
     content = content.push(
         iced::widget::text(title)
-            .size(20)
+            .size(24)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .font(crate::style::bold())
             .color(crate::style::TEXT),
@@ -112,31 +112,38 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     };
 
     let metric = |label: &'static str, value: f64, color: iced::Color| {
-        crate::ui::metric_tile(label, format!("{value:.1} {}", common.kg), color)
-    };
-    let metrics: crate::ui::El<'_> = if app.window_size.width < 490.0 || app.is_wide()
-    {
         iced::widget::column![
-            metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
+            crate::ui::muted(label),
             iced::widget::row![
-                metric(text.best_2rm, data.best_2rm, crate::style::SUCCESS),
-                metric(text.best_3rm, data.best_3rm, crate::style::WARN),
+                iced::widget::text(format!("{value:.1}"))
+                    .size(
+                        if app.window_size.width < 360.0
+                        {
+                            17
+                        }
+                        else
+                        {
+                            21
+                        }
+                    )
+                    .font(crate::style::bold())
+                    .color(color),
+                iced::widget::text(common.kg)
+                    .size(12)
+                    .color(crate::style::MUTED),
             ]
-            .spacing(8),
+            .align_y(iced::Alignment::Center)
+            .spacing(3),
         ]
-        .spacing(8)
-        .into()
-    }
-    else
-    {
-        iced::widget::row![
-            metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
-            metric(text.best_2rm, data.best_2rm, crate::style::SUCCESS),
-            metric(text.best_3rm, data.best_3rm, crate::style::WARN),
-        ]
-        .spacing(8)
-        .into()
+        .width(iced::Length::Fill)
+        .spacing(4)
     };
+    let metrics = iced::widget::row![
+        metric(text.best, data.best_1rm, crate::style::PRIMARY_LIGHT),
+        metric(text.best_2rm, data.best_2rm, crate::style::WARN),
+        metric(text.best_3rm, data.best_3rm, crate::style::SUCCESS),
+    ]
+    .spacing(6);
     let exercise = &data.exercise;
     let mode = crate::i18n::mode_label(app.lang, &exercise.default_mode);
     let mode = if exercise.default_mode == "bar"
@@ -150,6 +157,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     content = content.push(crate::ui::card(
         iced::widget::column![
             metrics,
+            crate::ui::horizontal_divider(),
             iced::widget::row![
                 crate::ui::badge(
                     crate::i18n::part_label(app.lang, &data.exercise.body_part),
@@ -163,11 +171,17 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     common.sets_reps(Some(exercise.default_sets), Some(exercise.default_reps)),
                     crate::style::MUTED
                 ),
-                crate::ui::muted(exercise.default_unit.as_str()),
             ]
             .spacing(6)
             .align_y(iced::Alignment::Center),
-            crate::ui::muted(mode),
+            crate::ui::stat_line(
+                mode,
+                format!(
+                    "{}: {}",
+                    crate::copy::library::text(app.lang).default_unit,
+                    exercise.default_unit
+                ),
+            ),
         ]
         .spacing(10),
     ));
@@ -245,8 +259,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     format!("1RM {:.1}", record.one_rm),
                     crate::style::PRIMARY_LIGHT
                 ),
-                crate::ui::badge(format!("2RM {:.1}", record.two_rm), crate::style::SUCCESS),
-                crate::ui::badge(format!("3RM {:.1}", record.three_rm), crate::style::WARN),
+                crate::ui::badge(format!("2RM {:.1}", record.two_rm), crate::style::WARN),
+                crate::ui::badge(format!("3RM {:.1}", record.three_rm), crate::style::SUCCESS),
             ]
             .spacing(6),
         ]
@@ -272,8 +286,8 @@ fn legend(label: &'static str, color: iced::Color) -> crate::ui::El<'static>
 {
     iced::widget::row![
         iced::widget::container(iced::widget::space())
-            .width(10)
-            .height(10)
+            .width(16)
+            .height(4)
             .style(move |_| iced::widget::container::Style {
                 background: Some(iced::Background::Color(color)),
                 border: iced::Border {
@@ -286,7 +300,7 @@ fn legend(label: &'static str, color: iced::Color) -> crate::ui::El<'static>
             .size(13)
             .color(crate::style::MUTED),
     ]
-    .spacing(4)
+    .spacing(6)
     .align_y(iced::Alignment::Center)
     .into()
 }
@@ -347,9 +361,9 @@ pub fn chart(lang: crate::i18n::Lang, records: &[crate::model::ExerciseRecord])
         dates,
         crate::ui::horizontal_divider(),
         iced::widget::row![
-            legend(text.weight_line, crate::style::MUTED),
+            legend(text.weight_line, crate::style::WEIGHT),
             legend(text.one_rm_line, crate::style::PRIMARY_LIGHT),
-            legend(text.two_rm_line, crate::style::SUCCESS),
+            legend(text.two_rm_line, crate::style::WARN),
         ]
         .spacing(14)
         .align_y(iced::Alignment::Center),
@@ -454,23 +468,28 @@ impl iced::widget::canvas::Program<crate::app::Message> for TrendChart<'_>
                 }
                 if self.records.len() <= 24 || index == self.records.len() - 1
                 {
-                    markers[series].circle(point, if series == 0 { 4.0 } else { 3.0 });
+                    markers[series].circle(point, if series == 0 { 4.5 } else { 3.0 });
                 }
             }
         }
         let colors = [
-            crate::style::MUTED,
+            crate::style::WEIGHT,
             crate::style::PRIMARY_LIGHT,
-            crate::style::SUCCESS,
+            crate::style::WARN,
         ];
-        for ((line, dots), color) in lines.into_iter().zip(markers).zip(colors)
+        for (series, ((line, dots), color)) in
+            lines.into_iter().zip(markers).zip(colors).enumerate()
         {
-            frame.stroke(
-                &line.build(),
-                iced::widget::canvas::Stroke::default()
-                    .with_color(color)
-                    .with_width(2.0),
-            );
+            let mut stroke = iced::widget::canvas::Stroke::default()
+                .with_color(color)
+                .with_line_join(iced::widget::canvas::LineJoin::Round)
+                .with_width(2.5);
+            if series == 2
+            {
+                stroke.line_dash.segments = &[6.0, 6.0];
+                stroke.width = 1.75;
+            }
+            frame.stroke(&line.build(), stroke);
             frame.fill(&dots.build(), color);
         }
         vec![frame.into_geometry()]

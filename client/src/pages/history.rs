@@ -197,20 +197,29 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
         else
         {
-            content = content.push(crate::ui::section_title(text.training_days));
+            content = content.push(
+                iced::widget::row![
+                    crate::ui::section_title(text.training_days),
+                    crate::ui::badge(calendar.train_days.len(), crate::style::PRIMARY_LIGHT),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center),
+            );
             let mut list = iced::widget::column![].spacing(8);
             for date in calendar.train_days.iter().rev()
             {
                 list = list.push(
                     iced::widget::button(
                         iced::widget::row![
+                            crate::icon::Icon::Calendar.draw(17, crate::style::SUCCESS),
                             iced::widget::text(date.as_str())
-                                .size(14)
+                                .size(15)
                                 .font(crate::style::medium())
                                 .color(crate::style::TEXT)
                                 .width(iced::Length::Fill),
                             crate::icon::Icon::Next.draw(17, crate::style::SUBTLE),
                         ]
+                        .spacing(10)
                         .align_y(iced::Alignment::Center),
                     )
                     .width(iced::Length::Fill)
@@ -275,8 +284,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                         iced::widget::column![
                             iced::widget::text(exercise.name.as_str())
                                 .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                                .size(15)
-                                .font(crate::style::medium())
+                                .size(16)
+                                .font(crate::style::bold())
                                 .color(crate::style::TEXT),
                             iced::widget::text(crate::i18n::part_label(
                                 app.lang,

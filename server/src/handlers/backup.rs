@@ -63,6 +63,7 @@ use axum::response::IntoResponse;
 ///    - 导出记录：两个链接（?format=csv / ?format=json）
 /// 4. 返回首页链接
 pub async fn backup_page(
+    page: crate::page::Page,
     axum::extract::State(_state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
 ) -> Result<axum::response::Html<String>, crate::error::AppError>
@@ -77,10 +78,7 @@ pub async fn backup_page(
     //   - 移动端 viewport head（手机浏览器备份场景）
     //   - 乘号用 ASCII *、不带空格（本页无乘号，但约定通用）
     Ok(axum::response::Html(format!(
-        r#"<!DOCTYPE html>
-        <html lang="zh">
-        {head}
-        <body>
+        r#"{head}
             <h1>数据备份</h1>
             <h2>下载备份</h2>
             <p><a href="/admin/backup/download">下载完整数据库（.db）</a></p>
@@ -96,7 +94,7 @@ pub async fn backup_page(
             <p><a href="/">返回首页</a></p>
         </body>
         </html>"#,
-        head = crate::page::page_head("数据备份"),
+        head = page.start("数据备份"),
     )))
 }
 
@@ -210,6 +208,7 @@ pub async fn backup_download(
 ///    直接覆盖会损坏库；重启 = 干净地重新打开新文件。
 ///    （热替换连接池需要 Arc/RwLock 包 AppState——M7 打磨项）
 pub async fn backup_upload(
+    page: crate::page::Page,
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
     mut multipart: axum::extract::Multipart,
@@ -322,16 +321,13 @@ pub async fn backup_upload(
     // M7 热替换后不再需要重启：写锁内 close 旧池 → 覆盖 → 重连新池，
     // 一次请求内完成。函数签名是 Result<Html<String>, AppError>，所以拼提示页。
     Ok(axum::response::Html(format!(
-        r#"<!DOCTYPE html>
-        <html lang="zh">
-        {head}
-        <body>
+        r#"{head}
             <h1>恢复成功</h1>
             <p>数据库已恢复，已生效，无需重启。</p>
             <p><a href="/admin/backup">返回备份页</a> | <a href="/">返回首页</a></p>
         </body>
         </html>"#,
-        head = crate::page::page_head("恢复完成"),
+        head = page.start("恢复完成"),
     )))
 }
 

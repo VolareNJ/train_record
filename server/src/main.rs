@@ -832,6 +832,7 @@ async fn ensure_admin(state: &train_record::AppState)
 //  验收：M0 结束能自己新写一个 handler 并注册路由。
 // ============================================================
 async fn home(
+    page: train_record::page::Page,
     axum::extract::State(state): axum::extract::State<train_record::AppState>,
     headers: axum::http::HeaderMap,
 ) -> Result<axum::response::Response, train_record::error::AppError>
@@ -903,16 +904,6 @@ async fn home(
     .await
     .map_err(train_record::error::AppError::Database)?;
 
-    // 管理员专属入口（首页只对管理员显示"用户管理"链接）
-    let admin_link = if user.is_admin
-    {
-        r#"<a href="/admin/users">用户管理</a> | <a href="/admin/backup">数据备份</a>"#
-    }
-    else
-    {
-        ""
-    };
-
     // 【教学：首页的"进行中阶段"直达入口】
     // 模板/计划都挂在阶段下，列表页路由是 /phases/{phase_id}/templates 和 /phases/{phase_id}/plans。
     // 用户最常操作的阶段是"进行中"的那个（未归档、最新创建），
@@ -925,70 +916,12 @@ async fn home(
     .fetch_optional(&pool)
     .await
     .map_err(train_record::error::AppError::Database)?;
-    let phase_links = match &current_phase
-    {
-        Some(phase) => format!(
-            r#"<li>当前阶段：<a href="/phases/{phase_id}/templates">训练模板</a> | <a href="/phases/{phase_id}/plans">训练计划</a></li>"#,
-            phase_id = phase.id,
-        ),
-        None => r#"<li><a href="/phases/new">先去创建训练阶段</a></li>"#.to_string(),
-    };
-
-    // 返回 HTML 字符串
-    // 【教学：首页导航的"分区"设计】
-    // 首页是导航中枢，入口按"功能归属"分区展示：
-    //   训练管理：今日训练（记录）、当前阶段的模板/计划直达、阶段、动作库
-    //   账户：用户管理（管理员）、登出
-    // 排版上用 <section> 分区 + <li> 列表，比平铺的一排链接清晰。
-    // 模板/计划同时保留在阶段列表每行里（见 phases.rs list 的注释）——
-    // 首页只放"当前进行中阶段"的直达入口，其余阶段仍从阶段列表进入，避免首页堆满链接。
-    Ok(axum::response::Html(format!(
-        r#"{head}
-        <h1>训练记录系统</h1>
-        <p>欢迎回来，{username}！</p>
-        <p>
-            <a href="/static/app/" style="display:inline-block;padding:10px 18px;background:#4d8dff;color:#fff;border-radius:10px;text-decoration:none;font-weight:600">
-                打开新版 iced WASM 客户端
-            </a>
-        </p>
-        <h2>数据概览</h2>
-        <p>进行中阶段：{phase_count} 个</p>
-        <p>动作库：{exercise_count} 个</p>
-        <p>训练模板：{template_count} 个</p>
-        <p>训练计划：{plan_count} 个</p>
-        <h2>训练管理</h2>
-        <ul>
-            <li><a href="/today">今日训练（记录）</a></li>
-            {phase_links}
-            <li><a href="/phases">查看训练阶段（含模板 / 计划）</a></li>
-            <li><a href="/exercises">查看训练动作</a></li>
-            <li><a href="/history">历史回顾（日历）</a></li>
-        </ul>
-        <h2>账户</h2>
-        <ul>
-            {admin_link}
-            <li><form method="post" action="/logout" style="display:inline"><button type="submit">登出</button></form></li>
-        </ul>
-        <h3>我的体重（kg）</h3>
-        <form method="post" action="/profile/weight">
-            <input name="weight" type="number" step="0.5" value="{body_weight}" placeholder="未设置">
-            <button type="submit">保存</button>
-        </form>
-        <p style="color:#888;font-size:0.9em">用于支撑（自重）类动作的重量换算，记录页自动获取。</p>
-        "#,
-        head = train_record::page::page_head("训练记录系统"),
-        username = user.username,
-        phase_count = phase_count,
-        exercise_count = exercise_count,
-        template_count = template_count,
-        plan_count = plan_count,
-        phase_links = phase_links,
-        admin_link = admin_link,
-        body_weight = user
-            .body_weight
-            .map(|v| v.to_string())
-            .unwrap_or_default(),
-                ))
+    Ok(axum::response::Html(train_record::page::home::render(
+        &page,
+        &user,
+        current_phase.as_ref(),
+        [phase_count, exercise_count, template_count, plan_count],
+    ))
     .into_response())
 }
 

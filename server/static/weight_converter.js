@@ -150,6 +150,18 @@ function initWeightConverter()
     const result = document.getElementById('result');
     const weightInput = document.getElementById('weight-input');
 
+    const syncConfig = () => fetch(modeSelect.form.dataset.configUrl, {
+        method: 'POST',
+        body: new URLSearchParams({
+            mode: modeSelect.value,
+            bar_weight: barInput.value,
+            unit: unitSelect.value,
+        }),
+    });
+    for (const field of [modeSelect, barInput, unitSelect]) {
+        field.addEventListener('change', syncConfig);
+    }
+
     // 从 <body data-bar-weight="20"> 读初始杆重（后端渲染进 HTML）
     const defaultBar = Number(document.body.dataset.barWeight) || 20;
     // 【M5 修订：体重优先取服务端全局体重（users.body_weight，首页维护）】

@@ -303,7 +303,7 @@ pub(crate) async fn day_records(
 /// 某动作全部历史 + best_1rm
 ///
 /// 【教学：与页面层 exercise_stats 的差异】
-/// 页面层渲染表格 + Chart.js 折线图；API 层只返回数据：
+/// 页面层渲染表格 + SVG 折线图；API 层只返回数据：
 /// {
 ///   "exercise": {"id": 1, "name": "深蹲"},
 ///   "records": [{"date": "...", "weight": 100, "sets": 5, "reps": 5, "1rm": 113.6}, ...],
