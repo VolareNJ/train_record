@@ -5,6 +5,7 @@ pub struct State
     pub saving: bool,
     pub error: Option<String>,
     pub confirm_logout: bool,
+    pub loading: bool,
     pub dashboard: Option<crate::model::Dashboard>,
 }
 
@@ -125,19 +126,25 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         Message::Backup => crate::app::navigate(app, crate::app::Nav::Backup),
         Message::Dashboard =>
         {
+            app.settings.loading = true;
+            app.settings.dashboard = None;
             let api = app.api.clone();
             iced::Task::perform(async move { api.dashboard().await }, |result| {
                 crate::app::Message::Settings(Message::DashboardLoaded(result))
             })
         },
-        Message::DashboardLoaded(result) => match result
+        Message::DashboardLoaded(result) =>
         {
-            Ok(dashboard) =>
+            app.settings.loading = false;
+            match result
             {
-                app.settings.dashboard = Some(dashboard);
-                iced::Task::none()
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(dashboard) =>
+                {
+                    app.settings.dashboard = Some(dashboard);
+                    iced::Task::none()
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
     }
 }
@@ -146,9 +153,106 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::settings::text(app.lang);
     let common = crate::copy::common(app.lang);
-    let mut content = iced::widget::column![].spacing(14);
     let user = app.user.as_ref();
 
+    let mut profile = iced::widget::column![].spacing(14);
+    if let Some(dashboard) = &app.settings.dashboard
+    {
+        let mut hero = iced::widget::column![].spacing(12);
+        if let Some(phase) = &dashboard.current_phase
+        {
+            hero = hero.push(
+                iced::widget::row![
+                    crate::ui::navigation::title(&phase.name, 23),
+                    crate::ui::badge(common.days_text(phase.days), crate::style::PRIMARY_LIGHT),
+                ]
+                .spacing(10)
+                .align_y(iced::Alignment::Center),
+            );
+        }
+        hero = hero.push(crate::ui::primary_button(
+            text.workout,
+            crate::app::Message::Tab(crate::app::Tab::Today),
+        ));
+        hero = hero.push(match &dashboard.current_phase
+        {
+            Some(phase) => crate::ui::action_row([
+                crate::ui::wide_secondary_button(
+                    text.plans,
+                    crate::app::Message::OpenPlans(phase.id, phase.name.clone()),
+                ),
+                crate::ui::wide_secondary_button(
+                    text.templates,
+                    crate::app::Message::Phases(crate::pages::phases::Message::Templates(
+                        phase.id,
+                        phase.name.clone(),
+                    )),
+                ),
+            ]),
+            None => crate::ui::wide_secondary_button(
+                crate::copy::phase::text(app.lang).new_phase,
+                crate::app::Message::Phases(crate::pages::phases::Message::New),
+            ),
+        });
+        profile = profile.push(crate::ui::hero_card(hero));
+        let overview = iced::widget::column![
+            crate::ui::section_title(text.overview),
+            crate::ui::action_row([
+                crate::ui::metric_tile(
+                    text.phases,
+                    dashboard.active_phase_count,
+                    crate::style::PRIMARY_LIGHT
+                ),
+                crate::ui::metric_tile(
+                    text.exercises,
+                    dashboard.exercise_count,
+                    crate::style::SUCCESS
+                ),
+            ]),
+            crate::ui::action_row([
+                crate::ui::metric_tile(
+                    text.templates,
+                    dashboard.template_count,
+                    crate::style::WARN
+                ),
+                crate::ui::metric_tile(text.plans, dashboard.plan_count, crate::style::TEXT),
+            ]),
+        ]
+        .spacing(8);
+        profile = profile.push(crate::ui::card(overview));
+    }
+    else if app.settings.loading
+    {
+        profile = profile.push(crate::ui::loading(common.loading));
+    }
+    else
+    {
+        profile = profile.push(crate::ui::wide_secondary_button(
+            common.retry,
+            crate::app::Message::Settings(Message::Dashboard),
+        ));
+    }
+    let training = iced::widget::column![
+        crate::ui::section_title(text.training),
+        crate::ui::wide_secondary_button(
+            text.phases_plans,
+            crate::app::Message::Tab(crate::app::Tab::Training),
+        ),
+        crate::ui::action_row([
+            crate::ui::wide_secondary_button(
+                text.library,
+                crate::app::Message::Tab(crate::app::Tab::Library)
+            ),
+            crate::ui::wide_secondary_button(
+                text.history,
+                crate::app::Message::Tab(crate::app::Tab::History)
+            ),
+        ]),
+    ]
+    .spacing(10);
+    profile = profile.push(crate::ui::card(training));
+
+    let mut content = iced::widget::column![].spacing(14);
     let account = iced::widget::column![
         iced::widget::row![
             crate::ui::section_title(common.account),
@@ -218,78 +322,10 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     .spacing(10);
     content = content.push(crate::ui::card(account));
 
-    if let Some(dashboard) = &app.settings.dashboard
-    {
-        let mut overview = iced::widget::column![
-            crate::ui::section_title(text.overview),
-            iced::widget::row![
-                crate::ui::metric_tile(
-                    text.phases,
-                    dashboard.phase_count.to_string(),
-                    crate::style::PRIMARY_LIGHT,
-                ),
-                crate::ui::metric_tile(
-                    text.exercises,
-                    dashboard.exercise_count.to_string(),
-                    crate::style::SUCCESS,
-                ),
-            ]
-            .spacing(8),
-            iced::widget::row![
-                crate::ui::metric_tile(
-                    text.templates,
-                    dashboard.template_count.to_string(),
-                    crate::style::WARN,
-                ),
-                crate::ui::metric_tile(
-                    text.plans,
-                    dashboard.plan_count.to_string(),
-                    crate::style::TEXT,
-                ),
-            ]
-            .spacing(8),
-        ]
-        .spacing(8);
-        if let Some(phase) = &dashboard.current_phase
-        {
-            overview = overview.push(crate::ui::inset_card(
-                iced::widget::row![
-                    iced::widget::text(text.current_phase)
-                        .size(13)
-                        .color(crate::style::SUBTLE),
-                    iced::widget::text(phase.name.as_str())
-                        .width(iced::Length::Fill)
-                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                        .size(13)
-                        .font(crate::style::bold())
-                        .color(crate::style::TEXT),
-                    iced::widget::text(common.days_text(phase.days))
-                        .size(13)
-                        .color(crate::style::MUTED),
-                ]
-                .spacing(8)
-                .align_y(iced::Alignment::Center),
-            ));
-        }
-        content = content.push(crate::ui::card(overview));
-    }
-
     if let Some(error) = &app.settings.error
     {
         content = content.push(crate::ui::error_card(app.lang, error, None));
     }
-
-    let profile = content;
-    let mut content = iced::widget::column![].spacing(14);
-    let training = iced::widget::column![
-        crate::ui::section_title(text.training),
-        crate::ui::wide_secondary_button(
-            text.phases_plans,
-            crate::app::Message::Tab(crate::app::Tab::Training),
-        ),
-    ]
-    .spacing(10);
-    content = content.push(crate::ui::card(training));
 
     let language = iced::widget::column![
         crate::ui::section_title(common.language),

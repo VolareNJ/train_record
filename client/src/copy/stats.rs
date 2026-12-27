@@ -15,6 +15,18 @@ pub struct Text
     pub chart_hint: &'static str,
 }
 
+pub fn rm_label(reps: u8, value: f64) -> String
+{
+    if value > 0.0
+    {
+        format!("{reps}RM {value:.1}")
+    }
+    else
+    {
+        format!("{reps}RM -")
+    }
+}
+
 pub fn text(lang: crate::i18n::Lang) -> Text
 {
     match lang
@@ -31,7 +43,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             one_rm_line: "1RM",
             two_rm_line: "2RM",
             chart_hint: "近 180 天 · kg",
-            no_recent: "近 180 天无训练记录",
+            no_recent: "近 180 天未满两条记录，暂无趋势图",
         },
         crate::i18n::Lang::En => Text {
             best: "Best 1RM",
@@ -45,7 +57,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             one_rm_line: "1RM",
             two_rm_line: "2RM",
             chart_hint: "Last 180 days · kg",
-            no_recent: "No records in the last 180 days",
+            no_recent: "The chart needs two records in the last 180 days.",
         },
     }
 }

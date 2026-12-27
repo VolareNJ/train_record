@@ -626,15 +626,9 @@ pub async fn record_form(
     // 【bugfix：只取已完成的记录（completed = 1）】
     // 未完成记录是"训练中改到一半"的草稿，不能当"上次参考"，
     // 也不该预填表单（否则渐进超负荷参照物被草稿污染）。
-    let last_record = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE exercise_id = ? AND record_date < date('now','localtime')
-        AND completed = 1
-         ORDER BY record_date DESC, id DESC LIMIT 1",
-    )
-    .bind(plan_item.exercise_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?;
+    let last_record = crate::db::previous_completed(&pool, user.id, plan_item.exercise_id)
+        .await
+        .map_err(crate::error::AppError::Database)?;
     // 兼容变量：最近一次【已完成】记录（当日已完成 → 上次已完成），供"上次参考"展示
     // 【bugfix：未完成记录不算"上次参考" —— 当日草稿（completed=0）不算数，
     //   回退到上次已完成的记录；两个都无 → None（"第一次训练"文案）】

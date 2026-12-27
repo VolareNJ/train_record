@@ -148,3 +148,23 @@ async fn run_migrations(pool: &sqlx::SqlitePool) -> Result<(), sqlx::Error>
     tracing::info!("数据库迁移完成");
     Ok(())
 }
+
+pub(crate) async fn previous_completed(
+    pool: &sqlx::SqlitePool,
+    user_id: i64,
+    exercise_id: i64,
+) -> Result<Option<crate::models::Record>, sqlx::Error>
+{
+    sqlx::query_as::<_, crate::models::Record>(
+        "SELECT r.* FROM records r
+         JOIN exercises e ON r.exercise_id = e.id
+         JOIN phases p ON r.phase_id = p.id AND p.user_id = e.user_id
+         WHERE e.user_id = ? AND r.exercise_id = ?
+         AND r.record_date < date('now','localtime') AND r.completed = 1
+         ORDER BY r.record_date DESC, r.id DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(exercise_id)
+    .fetch_optional(pool)
+    .await
+}

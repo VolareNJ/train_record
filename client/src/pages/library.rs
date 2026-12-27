@@ -2,7 +2,7 @@
 pub struct State
 {
     pub items: Vec<crate::model::Exercise>,
-    pub filter: usize,
+    pub filter: Option<String>,
     pub loading: bool,
     pub error: Option<String>,
     pub confirm_delete: Option<i64>,
@@ -12,11 +12,11 @@ pub struct State
 pub enum Message
 {
     Refresh,
-    Filter(&'static str),
+    Filter(String),
     Loaded(Result<Vec<crate::model::Exercise>, crate::api::ApiError>),
     New,
     Edit(i64),
-    Stats(i64),
+    Detail(i64),
     Delete(i64),
     DeleteConfirmed(i64),
     DeleteCancel,
@@ -38,11 +38,8 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Filter(label) =>
         {
-            app.library.filter = crate::copy::library::text(app.lang)
-                .body_parts
-                .iter()
-                .position(|part| *part == label)
-                .unwrap_or_default();
+            app.library.filter = (label != crate::copy::plan::text(app.lang).all_parts)
+                .then(|| crate::i18n::part_code(app.lang, &label));
             app.library.confirm_delete = None;
             iced::Task::none()
         },
@@ -52,6 +49,14 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.library.loading = false;
                 app.library.error = None;
+                for filter in [&mut app.library.filter, &mut app.history.exercise_filter]
+                {
+                    if let Some(part) = filter
+                        && !items.iter().any(|item| item.body_part == *part)
+                    {
+                        *filter = None;
+                    }
+                }
                 app.library.items = items;
                 iced::Task::none()
             },
@@ -81,19 +86,14 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.exercise_form = crate::pages::exercise_form::State::from_exercise(exercise);
                 app.route = crate::app::Nav::ExerciseForm;
+                return super::stats::load(app, id);
             }
             iced::Task::none()
         },
-        Message::Stats(id) =>
+        Message::Detail(id) =>
         {
-            let name = app
-                .library
-                .items
-                .iter()
-                .find(|item| item.id == id)
-                .map(|item| item.name.clone())
-                .unwrap_or_default();
-            crate::app::open_stats(app, id, name)
+            app.route = crate::app::Nav::ExerciseDetail;
+            super::stats::load(app, id)
         },
         Message::Delete(id) =>
         {
@@ -117,6 +117,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             Ok(_) =>
             {
                 app.library.confirm_delete = None;
+                app.library.filter = None;
                 app.toast = Some(crate::copy::common(app.lang).saved.to_string());
                 update(app, Message::Refresh)
             },
@@ -138,16 +139,12 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     {
         return crate::ui::welcome(app, text.empty, text.tip, create);
     }
-    let filter = iced::widget::pick_list(
-        text.body_parts,
-        Some(text.body_parts[app.library.filter]),
+    let filter = crate::ui::exercises::filter(
+        app.lang,
+        &app.library.items,
+        app.library.filter.as_deref(),
         |label| crate::app::Message::Library(Message::Filter(label)),
-    )
-    .width(iced::Length::Fill)
-    .padding([13, 12])
-    .text_size(16)
-    .style(crate::style::pick_list)
-    .menu_style(crate::style::pick_menu);
+    );
     content = content.push(
         iced::widget::row![
             iced::widget::container(filter).width(iced::Length::Fill),
@@ -156,7 +153,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 .max_width(205),
         ]
         .spacing(10)
-        .align_y(iced::Alignment::Center),
+        .align_y(iced::Alignment::End),
     );
 
     if app.library.loading
@@ -174,13 +171,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
-    let part_filter =
-        crate::copy::library::text(crate::i18n::Lang::Zh).body_parts[app.library.filter];
     let mut exercises = app
         .library
         .items
         .iter()
-        .filter(|exercise| app.library.filter == 0 || exercise.body_part == part_filter)
+        .filter(|exercise| {
+            app.library
+                .filter
+                .as_deref()
+                .is_none_or(|part| exercise.body_part == part)
+        })
         .peekable();
     if exercises.peek().is_none() && !app.library.loading && app.library.error.is_none()
     {
@@ -223,12 +223,17 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         let defaults_text = format!("{}*{}", exercise.default_sets, exercise.default_reps);
         let mut card = iced::widget::column![
             iced::widget::row![
-                iced::widget::text(exercise.name.as_str())
-                    .size(18)
-                    .font(crate::style::bold())
-                    .color(crate::style::TEXT)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
-                    .width(iced::Length::Fill),
+                iced::widget::button(
+                    iced::widget::text(exercise.name.as_str())
+                        .size(18)
+                        .font(crate::style::bold())
+                        .color(crate::style::TEXT)
+                        .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+                )
+                .style(crate::style::ghost_button)
+                .padding(0)
+                .on_press(crate::app::Message::Library(Message::Detail(exercise.id)))
+                .width(iced::Length::Fill),
                 crate::ui::badge(part, crate::style::PRIMARY_LIGHT),
             ]
             .spacing(8)
@@ -263,7 +268,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 iced::widget::button(crate::ui::centered(
                     iced::widget::row![
                         crate::icon::Icon::Chart.draw(17, crate::style::PRIMARY),
-                        iced::widget::text(text.stats)
+                        iced::widget::text(text.detail)
                             .size(14)
                             .color(crate::style::PRIMARY_LIGHT),
                     ]
@@ -273,7 +278,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 ))
                 .padding([0, 8])
                 .style(crate::style::secondary_button)
-                .on_press(crate::app::Message::Library(Message::Stats(exercise.id)))
+                .on_press(crate::app::Message::Library(Message::Detail(exercise.id)))
                 .into(),
                 crate::ui::secondary_button(
                     common.edit,

@@ -15,8 +15,17 @@ pub struct State
     pub loading: bool,
     pub error: Option<String>,
     pub confirm_delete: Option<i64>,
+    pub deleting: bool,
     pub calendar_year: i32,
     pub calendar_month: u32,
+}
+
+impl State
+{
+    pub fn exercise(&self, id: i64) -> Option<&crate::model::Exercise>
+    {
+        self.exercises.iter().find(|exercise| exercise.id == id)
+    }
 }
 
 impl Default for State
@@ -33,6 +42,7 @@ impl Default for State
             loading: false,
             error: None,
             confirm_delete: None,
+            deleting: false,
             calendar_year,
             calendar_month,
         }
@@ -43,7 +53,7 @@ impl Default for State
 pub enum Message
 {
     Refresh,
-    Loaded(Result<LoadedData, crate::api::ApiError>),
+    Loaded(i64, Result<LoadedData, crate::api::ApiError>),
     New,
     Edit(i64),
     FromTemplate(i64),
@@ -53,10 +63,15 @@ pub enum Message
     DeleteCancel,
     PrevMonth,
     NextMonth,
+    Period(i32, u32),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
+    if app.plans.deleting && !matches!(message, Message::Deleted(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Refresh =>
@@ -72,10 +87,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                     let exercises = api.exercises(None).await?;
                     Ok((plans, templates, exercises))
                 },
-                |result| crate::app::Message::Plans(Message::Loaded(result)),
+                move |result| crate::app::Message::Plans(Message::Loaded(phase_id, result)),
             )
         },
-        Message::Loaded(result) => match result
+        Message::Loaded(id, _) if id != app.plans.phase_id => iced::Task::none(),
+        Message::Loaded(_, result) => match result
         {
             Ok((plans, templates, exercises)) =>
             {
@@ -102,42 +118,22 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::New =>
         {
-            app.plan_form = crate::pages::plan_form::State::new(
-                app.plans.phase_id,
-                app.plans.phase_name.clone(),
-                &app.plans.exercises,
-                crate::platform::today(),
-            );
-            app.route = crate::app::Nav::PlanForm;
+            crate::pages::plan_form::start(app, None);
             iced::Task::none()
         },
         Message::Edit(id) =>
         {
             if let Some(plan) = app.plans.plans.iter().find(|plan| plan.id == id)
             {
-                app.plan_form = crate::pages::plan_form::State::from_plan(
-                    app.plans.phase_id,
-                    app.plans.phase_name.clone(),
-                    plan,
-                    &app.plans.exercises,
-                );
+                app.plans.confirm_delete = None;
+                app.plan_form = crate::pages::plan_form::State::from_plan(plan, app);
                 app.route = crate::app::Nav::PlanForm;
             }
             iced::Task::none()
         },
         Message::FromTemplate(id) =>
         {
-            if let Some(template) = app.plans.templates.iter().find(|item| item.id == id)
-            {
-                app.plan_form = crate::pages::plan_form::State::from_template(
-                    app.plans.phase_id,
-                    app.plans.phase_name.clone(),
-                    template,
-                    &app.plans.exercises,
-                    crate::platform::today(),
-                );
-                app.route = crate::app::Nav::PlanForm;
-            }
+            crate::pages::plan_form::start(app, Some(id));
             iced::Task::none()
         },
         Message::Delete(id) =>
@@ -147,25 +143,40 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::DeleteConfirmed(id) =>
         {
+            if app.plan_form.saving || app.plans.confirm_delete != Some(id)
+            {
+                return iced::Task::none();
+            }
+            app.plans.deleting = true;
             let api = app.api.clone();
             iced::Task::perform(async move { api.plan_delete(id).await }, |result| {
                 crate::app::Message::Plans(Message::Deleted(result))
             })
         },
-        Message::Deleted(result) => match result
+        Message::Deleted(result) =>
         {
-            Ok(_) =>
+            app.plans.deleting = false;
+            match result
             {
-                app.plans.confirm_delete = None;
-                app.today.data = None;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                update(app, Message::Refresh)
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(_) =>
+                {
+                    app.plans.confirm_delete = None;
+                    app.today.data = None;
+                    app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                    crate::app::navigate(app, crate::app::Nav::Plans)
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
         Message::DeleteCancel =>
         {
             app.plans.confirm_delete = None;
+            iced::Task::none()
+        },
+        Message::Period(year, month) =>
+        {
+            app.plans.calendar_year = year;
+            app.plans.calendar_month = month;
             iced::Task::none()
         },
         Message::PrevMonth =>
@@ -187,6 +198,28 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
     }
 }
 
+pub fn delete_confirmation<'a>(lang: crate::i18n::Lang, id: i64) -> crate::ui::El<'a>
+{
+    let common = crate::copy::common(lang);
+    iced::widget::column![
+        iced::widget::text(crate::copy::plan::text(lang).delete_confirm)
+            .size(14)
+            .color(crate::style::DANGER),
+        crate::ui::action_row([
+            crate::ui::danger_button(
+                common.yes,
+                crate::app::Message::Plans(Message::DeleteConfirmed(id))
+            ),
+            crate::ui::secondary_button(
+                common.no,
+                crate::app::Message::Plans(Message::DeleteCancel)
+            ),
+        ]),
+    ]
+    .spacing(6)
+    .into()
+}
+
 pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::plan::text(app.lang);
@@ -198,10 +231,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .font(crate::style::medium())
             .color(crate::style::PRIMARY_LIGHT),
     );
-    content = content.push(crate::ui::create_button(
-        text.new_plan,
-        crate::app::Message::Plans(Message::New),
-    ));
+    let archived = app.phases.archived(app.plans.phase_id);
+    if archived
+    {
+        content = content.push(crate::ui::muted(
+            crate::copy::phase::text(app.lang).archived_hint,
+        ));
+    }
+    else if !app.plans.loading && app.plans.error.is_none()
+    {
+        content = content.push(crate::ui::create_button(
+            text.new_plan,
+            crate::app::Message::Plans(Message::New),
+        ));
+    }
 
     let year = app.plans.calendar_year;
     let month = app.plans.calendar_month;
@@ -221,6 +264,18 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .find(|plan| plan.date == date)
                     .map(|plan| crate::app::Message::Plans(Message::Edit(plan.id)))
             }),
+            crate::ui::horizontal_divider(),
+            crate::ui::calendar::period(
+                app.lang,
+                year,
+                month,
+                app.plans
+                    .plans
+                    .iter()
+                    .filter_map(|p| crate::platform::parse_year_month(&p.date).map(|(y, _)| y)),
+                move |y| crate::app::Message::Plans(Message::Period(y, month)),
+                move |m| crate::app::Message::Plans(Message::Period(year, m)),
+            ),
         ]
         .spacing(6),
     ));
@@ -242,7 +297,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     }
     let calendar = content;
     let mut content = iced::widget::column![].spacing(14);
-    if !app.plans.templates.is_empty()
+    if !archived && !app.plans.templates.is_empty()
     {
         content = content.push(crate::ui::section_title(text.from_template));
         for template in &app.plans.templates
@@ -314,36 +369,22 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .color(crate::style::TEXT),
             ));
         }
-        card = card.push(crate::ui::action_row([
-            crate::ui::secondary_button(
-                common.edit,
-                crate::app::Message::Plans(Message::Edit(plan.id)),
-            ),
-            crate::ui::danger_outline_button(
-                common.delete,
-                crate::app::Message::Plans(Message::Delete(plan.id)),
-            ),
-        ]));
+        if !archived
+        {
+            card = card.push(crate::ui::action_row([
+                crate::ui::secondary_button(
+                    common.edit,
+                    crate::app::Message::Plans(Message::Edit(plan.id)),
+                ),
+                crate::ui::danger_outline_button(
+                    common.delete,
+                    crate::app::Message::Plans(Message::Delete(plan.id)),
+                ),
+            ]));
+        }
         if app.plans.confirm_delete == Some(plan.id)
         {
-            card = card.push(
-                iced::widget::column![
-                    iced::widget::text(text.delete_confirm)
-                        .size(12)
-                        .color(crate::style::DANGER),
-                    crate::ui::action_row([
-                        crate::ui::danger_button(
-                            common.yes,
-                            crate::app::Message::Plans(Message::DeleteConfirmed(plan.id)),
-                        ),
-                        crate::ui::secondary_button(
-                            common.no,
-                            crate::app::Message::Plans(Message::DeleteCancel),
-                        ),
-                    ]),
-                ]
-                .spacing(6),
-            );
+            card = card.push(delete_confirmation(app.lang, plan.id));
         }
         content = content.push(crate::ui::card(card));
     }

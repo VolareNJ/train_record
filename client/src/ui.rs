@@ -1,4 +1,6 @@
 pub mod calendar;
+pub mod exercises;
+pub mod load;
 pub mod navigation;
 pub mod progress;
 
@@ -73,7 +75,7 @@ fn page_shell<'a>(
     );
     let max_width = if wide && two_columns { 1080 } else { 720 };
     let header = iced::widget::container(centered(
-        iced::widget::container(navigation::header(app, title, back)).max_width(max_width),
+        iced::widget::container(navigation::header(app, title, back)).max_width(1080),
     ))
     .style(|_| iced::widget::container::background(crate::style::CHROME));
     let mut main = iced::widget::column![]
@@ -101,6 +103,7 @@ fn page_shell<'a>(
             .style(crate::style::toast),
         ));
     }
+    let show_tabs = !wide && (action.is_none() || app.window_size.height >= 600.0);
     if let Some(action) = action
     {
         root = root.push(horizontal_divider()).push(centered(
@@ -120,7 +123,7 @@ fn page_shell<'a>(
                 ]),
         ));
     }
-    else if back.is_none() && !wide
+    if show_tabs
     {
         root = root.push(horizontal_divider()).push(navigation::tabs(app));
     }

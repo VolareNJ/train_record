@@ -43,7 +43,7 @@ pub struct Common
     pub training: &'static str,
     pub history: &'static str,
     pub library: &'static str,
-    pub settings: &'static str,
+    pub home: &'static str,
     pub brand: &'static str,
     pub lang_switch: &'static str,
     pub server: &'static str,
@@ -91,7 +91,7 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             training: "训练",
             history: "历史",
             library: "动作",
-            settings: "我的",
+            home: "首页",
             brand: "TRAIN RECORD",
             lang_switch: "EN",
             server: "服务器",
@@ -134,7 +134,7 @@ pub fn common(lang: crate::i18n::Lang) -> Common
             training: "Train",
             history: "History",
             library: "Exercises",
-            settings: "Me",
+            home: "Home",
             brand: "TRAIN RECORD",
             lang_switch: "中文",
             server: "Server",
@@ -191,18 +191,18 @@ impl Common
     {
         match (mode, body_weight)
         {
-            ("bar", _) if weight >= bar_weight =>
+            ("bar", _) =>
             {
-                let plate = crate::weight::unit_value((weight - bar_weight) / 2.0, unit);
+                let plate = crate::weight::unit_value(((weight - bar_weight) / 2.0).max(0.0), unit);
                 match self.lang
                 {
                     crate::i18n::Lang::Zh => format!("杆 {bar_weight}kg · 单侧 {plate}"),
                     crate::i18n::Lang::En => format!("{bar_weight}kg bar · {plate} per side"),
                 }
             },
-            ("support", Some(body)) if body >= weight =>
+            ("support", Some(body)) =>
             {
-                let support = crate::weight::unit_value(body - weight, unit);
+                let support = crate::weight::unit_value((body - weight).max(0.0), unit);
                 match self.lang
                 {
                     crate::i18n::Lang::Zh => format!("体重 {body}kg · 支撑 {support}"),
@@ -211,6 +211,33 @@ impl Common
             },
             _ => crate::weight::unit_value(weight, unit),
         }
+    }
+
+    pub fn plan_line(&self, item: &crate::model::TodayItem, body: Option<f64>) -> String
+    {
+        let weight = item.plan_weight.unwrap_or_else(|| {
+            if item.default_mode == "support"
+            {
+                body.unwrap_or_default()
+            }
+            else
+            {
+                0.0
+            }
+        });
+        let observed = self.observed_label(
+            &item.default_mode,
+            weight,
+            item.bar_weight,
+            body,
+            &item.default_unit,
+        );
+        let field = |value: Option<i64>| value.map_or_else(|| "-".into(), |n| n.to_string());
+        format!(
+            "{}*{} · {observed}",
+            field(item.plan_sets),
+            field(item.plan_reps)
+        )
     }
 
     pub fn volume(&self, sets: i64, reps: i64, weight: f64) -> String

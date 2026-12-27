@@ -33,6 +33,7 @@ pub struct CalendarOut
     pub month: String,
     /// 该月有训练记录的日期（YYYY-MM-DD 列表）
     pub train_days: Vec<String>,
+    pub training_years: Vec<i32>,
 }
 
 // ============================================================
@@ -126,10 +127,21 @@ pub(crate) async fn calendar_view(
     .await
     .map_err(crate::api::rest::ApiError::Database)?;
 
+    let training_years = sqlx::query_scalar::<_, i32>(
+        "SELECT DISTINCT CAST(substr(r.record_date, 1, 4) AS INTEGER) AS year
+         FROM records r JOIN exercises e ON r.exercise_id = e.id
+         WHERE e.user_id = ? ORDER BY year DESC",
+    )
+    .bind(user_id)
+    .fetch_all(pool)
+    .await
+    .map_err(crate::api::rest::ApiError::Database)?;
+
     Ok(CalendarOut {
         year,
         month,
         train_days,
+        training_years,
     })
 }
 
@@ -338,12 +350,14 @@ pub struct ExerciseBriefOut
     pub default_unit: String,
     pub default_sets: i64,
     pub default_reps: i64,
+    pub key_points: String,
 }
 
 #[derive(serde::Serialize)]
 pub struct ExerciseRecordOut
 {
     pub date: String,
+    pub recent: bool,
     pub weight: f64,
     pub sets: i64,
     pub reps: i64,
@@ -392,52 +406,73 @@ pub(crate) async fn exercise_stats_view(
     .ok_or_else(|| crate::api::rest::ApiError::NotFound("动作不存在".to_string()))?;
 
     // 全部记录（升序 → 趋势自然有序）
-    let records = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE exercise_id = ? ORDER BY record_date ASC, id ASC",
+    #[derive(sqlx::FromRow)]
+    struct HistoryRow
+    {
+        #[sqlx(flatten)]
+        record: crate::models::Record,
+        bar: f64,
+        recent: bool,
+    }
+    let records = sqlx::query_as::<_, HistoryRow>(
+        "SELECT r.*, COALESCE(pi.plan_bar_weight, e.bar_weight) AS bar,
+                r.record_date >= date('now','localtime','-180 days') AS recent
+         FROM records r JOIN exercises e ON r.exercise_id = e.id
+         LEFT JOIN plan_items pi ON r.plan_item_id = pi.id
+         WHERE r.exercise_id = ? AND e.user_id = ?
+         ORDER BY r.record_date, r.id",
     )
     .bind(exercise_id)
+    .bind(user_id)
     .fetch_all(pool)
     .await
     .map_err(crate::api::rest::ApiError::Database)?;
 
     // 组装（1rm 实时算）
     let recs_out = records
-        .iter()
-        .map(|r| {
-            let one_rm = crate::calc::epley_1rm(r.weight, r.reps);
-            let two_rm = if r.reps > 2 && crate::calc::wathan_mrm(one_rm, 2) > r.weight
-            {
-                crate::calc::wathan_mrm(one_rm, 2)
-            }
-            else
-            {
-                r.weight
-            };
-            let three_rm = if r.reps > 3 && crate::calc::wathan_mrm(one_rm, 3) > r.weight
-            {
-                crate::calc::wathan_mrm(one_rm, 3)
-            }
-            else
-            {
-                r.weight
-            };
-            ExerciseRecordOut {
-                date: r.record_date.clone(),
-                weight: r.weight,
-                sets: r.sets,
-                reps: r.reps,
-                rest: r.rest,
-                feeling: r.feeling.clone(),
-                strategy: r.strategy.clone(),
-                mode: r.mode.clone(),
-                bar_weight: ex.bar_weight,
-                unit: ex.default_unit.clone(),
-                completed: r.completed,
-                one_rm,
-                two_rm,
-                three_rm,
-            }
-        })
+        .into_iter()
+        .map(
+            |HistoryRow {
+                 record: r,
+                 bar,
+                 recent,
+             }| {
+                let one_rm = crate::calc::epley_1rm(r.weight, r.reps);
+                let two_rm = if r.reps > 2 && crate::calc::wathan_mrm(one_rm, 2) > r.weight
+                {
+                    crate::calc::wathan_mrm(one_rm, 2)
+                }
+                else
+                {
+                    r.weight
+                };
+                let three_rm = if r.reps > 3 && crate::calc::wathan_mrm(one_rm, 3) > r.weight
+                {
+                    crate::calc::wathan_mrm(one_rm, 3)
+                }
+                else
+                {
+                    r.weight
+                };
+                ExerciseRecordOut {
+                    date: r.record_date,
+                    recent,
+                    weight: r.weight,
+                    sets: r.sets,
+                    reps: r.reps,
+                    rest: r.rest,
+                    feeling: r.feeling,
+                    strategy: r.strategy,
+                    mode: r.mode,
+                    bar_weight: bar,
+                    unit: ex.default_unit.clone(),
+                    completed: r.completed,
+                    one_rm,
+                    two_rm,
+                    three_rm,
+                }
+            },
+        )
         .collect::<Vec<_>>();
 
     // best_1rm/2rm/3rm：全记录最大值
@@ -455,6 +490,7 @@ pub(crate) async fn exercise_stats_view(
             default_unit: ex.default_unit.clone(),
             default_sets: ex.default_sets,
             default_reps: ex.default_reps,
+            key_points: ex.key_points,
         },
         records: recs_out,
         best_1rm,

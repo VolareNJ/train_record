@@ -233,6 +233,25 @@ pub fn checkbox(
     }
 }
 
+pub fn radio(
+    _theme: &iced::Theme,
+    status: iced::widget::radio::Status,
+) -> iced::widget::radio::Style
+{
+    let selected = match status
+    {
+        iced::widget::radio::Status::Active { is_selected }
+        | iced::widget::radio::Status::Hovered { is_selected } => is_selected,
+    };
+    iced::widget::radio::Style {
+        background: SURFACE_2.into(),
+        dot_color: PRIMARY,
+        border_width: 1.0,
+        border_color: if selected { PRIMARY } else { SUBTLE },
+        text_color: Some(TEXT),
+    }
+}
+
 pub fn pick_list(
     _theme: &iced::Theme,
     status: iced::widget::pick_list::Status,

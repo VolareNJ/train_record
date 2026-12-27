@@ -330,6 +330,21 @@ impl Api
         self.send(request).await
     }
 
+    pub async fn move_item(
+        &self,
+        collection: &str,
+        id: i64,
+        item_id: i64,
+        direction: &str,
+    ) -> Result<(), ApiError>
+    {
+        let request = self
+            .client
+            .post(self.url(&format!("/api/v1/{collection}/{id}/items/{item_id}/move")))
+            .query(&[("dir", direction)]);
+        self.send::<serde::de::IgnoredAny>(request).await.map(drop)
+    }
+
     pub async fn template_sort(
         &self,
         id: i64,

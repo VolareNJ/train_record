@@ -45,6 +45,7 @@ pub struct ExerciseOut
     pub key_points: String,
     /// 最近训练日期（无记录 → None）
     pub last_record_date: Option<String>,
+    pub last_record: Option<super::records::LastRecordOut>,
     /// 历史最高 1RM（无记录 → None）
     pub best_1rm: Option<f64>,
 }
@@ -142,6 +143,7 @@ async fn exercise_out(
         default_reps: ex.default_reps,
         key_points: ex.key_points.clone(),
         last_record_date,
+        last_record: records.into_iter().next_back().map(Into::into),
         best_1rm,
     })
 }
@@ -367,7 +369,8 @@ pub(crate) async fn exercise_create(
         "INSERT INTO exercises
         (user_id, name, body_part, default_mode, bar_weight, default_unit,
          default_sets, default_reps, key_points, sort_order)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?,
+                (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM exercises WHERE user_id = ? AND body_part = ?))
         RETURNING id",
     )
     .bind(user_id)
@@ -379,6 +382,8 @@ pub(crate) async fn exercise_create(
     .bind(req.default_sets)
     .bind(req.default_reps)
     .bind(&req.key_points)
+    .bind(user_id)
+    .bind(&req.body_part)
     .fetch_one(pool)
     .await
     .map_err(crate::api::rest::ApiError::Database)?;

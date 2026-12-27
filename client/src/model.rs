@@ -47,12 +47,14 @@ pub struct Exercise
     pub default_reps: i64,
     pub key_points: String,
     pub last_record_date: Option<String>,
+    pub last_record: Option<LastRecord>,
     pub best_1rm: Option<f64>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct TemplateItem
 {
+    pub id: i64,
     pub exercise_id: i64,
     pub exercise_name: String,
     pub plan_sets: Option<i64>,
@@ -70,6 +72,7 @@ pub struct Template
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct PlanItem
 {
+    pub id: i64,
     pub exercise_id: i64,
     pub exercise_name: String,
     pub plan_sets: Option<i64>,
@@ -121,10 +124,9 @@ pub struct TodayItem
     pub default_mode: String,
     pub bar_weight: f64,
     pub default_unit: String,
-    pub default_sets: i64,
-    pub default_reps: i64,
     pub default_key_points: String,
     pub last_record: Option<LastRecord>,
+    pub previous_completed: Option<LastRecord>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -154,6 +156,7 @@ pub struct Today
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct DashboardPhase
 {
+    pub id: i64,
     pub name: String,
     pub days: i64,
 }
@@ -161,7 +164,7 @@ pub struct DashboardPhase
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct Dashboard
 {
-    pub phase_count: i64,
+    pub active_phase_count: i64,
     pub exercise_count: i64,
     pub template_count: i64,
     pub plan_count: i64,
@@ -172,6 +175,7 @@ pub struct Dashboard
 pub struct Calendar
 {
     pub train_days: Vec<String>,
+    pub training_years: Vec<i32>,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -205,12 +209,14 @@ pub struct ExerciseBrief
     pub default_unit: String,
     pub default_sets: i64,
     pub default_reps: i64,
+    pub key_points: String,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct ExerciseRecord
 {
     pub date: String,
+    pub recent: bool,
     pub weight: f64,
     pub sets: i64,
     pub reps: i64,

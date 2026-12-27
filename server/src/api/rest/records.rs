@@ -51,6 +51,7 @@ pub struct TodayItemOut
     pub default_key_points: String,
     /// 该计划项最近一条记录（无 → None）
     pub last_record: Option<LastRecordOut>,
+    pub previous_completed: Option<LastRecordOut>,
 }
 
 #[derive(serde::Serialize)]
@@ -67,6 +68,26 @@ pub struct LastRecordOut
     pub completed: bool,
     pub mode: String,
     pub key_points: String,
+}
+
+impl From<crate::models::Record> for LastRecordOut
+{
+    fn from(record: crate::models::Record) -> Self
+    {
+        Self {
+            id: record.id,
+            record_date: record.record_date,
+            weight: record.weight,
+            sets: record.sets,
+            reps: record.reps,
+            rest: record.rest,
+            feeling: record.feeling,
+            strategy: record.strategy,
+            completed: record.completed,
+            mode: record.mode,
+            key_points: record.key_points,
+        }
+    }
 }
 
 struct ExerciseMeta
@@ -250,6 +271,9 @@ pub(crate) async fn today_view(
                 .map_err(crate::api::rest::ApiError::Database)?;
 
                 let meta = ex_index.get(&item.exercise_id);
+                let previous = crate::db::previous_completed(pool, user_id, item.exercise_id)
+                    .await
+                    .map_err(crate::api::rest::ApiError::Database)?;
 
                 items.push(TodayItemOut {
                     id: item.id,
@@ -278,19 +302,8 @@ pub(crate) async fn today_view(
                     default_key_points: meta
                         .map(|m| m.default_key_points.clone())
                         .unwrap_or_default(),
-                    last_record: last.map(|r| LastRecordOut {
-                        id: r.id,
-                        record_date: r.record_date,
-                        weight: r.weight,
-                        sets: r.sets,
-                        reps: r.reps,
-                        rest: r.rest,
-                        feeling: r.feeling,
-                        strategy: r.strategy,
-                        completed: r.completed,
-                        mode: r.mode,
-                        key_points: r.key_points,
-                    }),
+                    last_record: last.map(LastRecordOut::from),
+                    previous_completed: previous.map(LastRecordOut::from),
                 });
             }
 

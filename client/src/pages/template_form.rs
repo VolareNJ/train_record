@@ -6,6 +6,7 @@ pub struct State
     pub phase_name: String,
     pub name: String,
     pub selected: Vec<i64>,
+    changed_items: bool,
     pub exercises: Vec<crate::model::Exercise>,
     pub filter: Option<String>,
     pub saving: bool,
@@ -22,6 +23,7 @@ impl State
             phase_name,
             name: String::new(),
             selected: Vec::new(),
+            changed_items: false,
             exercises: exercises.to_vec(),
             filter: None,
             saving: false,
@@ -42,6 +44,7 @@ impl State
             phase_name,
             name: template.name.clone(),
             selected: template.items.iter().map(|item| item.exercise_id).collect(),
+            changed_items: false,
             exercises: exercises.to_vec(),
             filter: None,
             saving: false,
@@ -55,9 +58,10 @@ pub enum Message
 {
     Name(String),
     Filter(String),
+    Toggle(i64, bool),
     Pick(String),
-    MoveUp(usize),
-    MoveDown(usize),
+    Move(usize, isize),
+    Moved(i64, usize, usize, Result<(), crate::api::ApiError>),
     Remove(usize),
     Save,
     Saved(Result<crate::model::Template, crate::api::ApiError>),
@@ -65,6 +69,10 @@ pub enum Message
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
+    if app.template_form.saving && !matches!(message, Message::Moved(..) | Message::Saved(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Name(value) =>
@@ -85,6 +93,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             };
             iced::Task::none()
         },
+        Message::Toggle(id, checked) =>
+        {
+            crate::ui::exercises::toggle(&mut app.template_form.selected, id, checked);
+            iced::Task::none()
+        },
         Message::Pick(label) =>
         {
             if let Some(exercise) = app
@@ -95,22 +108,58 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 && !app.template_form.selected.contains(&exercise.id)
             {
                 app.template_form.selected.push(exercise.id);
+                app.template_form.changed_items = true;
             }
             iced::Task::none()
         },
-        Message::MoveUp(index) =>
+        Message::Move(index, delta) =>
         {
-            if index > 0 && index < app.template_form.selected.len()
+            let form = &mut app.template_form;
+            let Some(target) = index
+                .checked_add_signed(delta)
+                .filter(|t| *t < form.selected.len())
+            else
             {
-                app.template_form.selected.swap(index, index - 1);
+                return iced::Task::none();
+            };
+            if !form.changed_items
+                && let Some(id) = form.id
+                && let Some(item) = app
+                    .templates
+                    .items
+                    .iter()
+                    .find(|t| t.id == id)
+                    .and_then(|t| {
+                        t.items
+                            .iter()
+                            .find(|item| item.exercise_id == form.selected[index])
+                    })
+            {
+                let api = app.api.clone();
+                let item_id = item.id;
+                let dir = if delta < 0 { "up" } else { "down" };
+                form.saving = true;
+                return iced::Task::perform(
+                    async move { api.move_item("templates", id, item_id, dir).await },
+                    move |result| {
+                        crate::app::Message::TemplateForm(Message::Moved(id, index, target, result))
+                    },
+                );
             }
+            form.selected.swap(index, target);
             iced::Task::none()
         },
-        Message::MoveDown(index) =>
+        Message::Moved(id, index, target, result) =>
         {
-            if index + 1 < app.template_form.selected.len()
+            let form = &mut app.template_form;
+            if form.id == Some(id) && form.saving
             {
-                app.template_form.selected.swap(index, index + 1);
+                form.saving = false;
+                if let Err(error) = result
+                {
+                    return crate::app::report_error(app, error);
+                }
+                form.selected.swap(index, target);
             }
             iced::Task::none()
         },
@@ -119,6 +168,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             if index < app.template_form.selected.len()
             {
                 app.template_form.selected.remove(index);
+                app.template_form.changed_items = true;
             }
             iced::Task::none()
         },
@@ -193,40 +243,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::template::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.template_form;
-    let mut parts = state
-        .exercises
-        .iter()
-        .map(|exercise| exercise.body_part.clone())
-        .collect::<Vec<_>>();
-    parts.sort_by_key(|part| crate::weight::part_rank(part));
-    parts.dedup();
-    let mut filter_options = vec![text.all_parts.to_string()];
-    filter_options.extend(
-        parts
-            .iter()
-            .map(|part| crate::i18n::part_label(app.lang, part)),
-    );
-    let filter_selected = state
-        .filter
-        .as_deref()
-        .map(|part| crate::i18n::part_label(app.lang, part))
-        .unwrap_or_else(|| text.all_parts.to_string());
-    let options: Vec<String> = state
-        .exercises
-        .iter()
-        .filter(|exercise| {
-            state
-                .filter
-                .as_deref()
-                .is_none_or(|part| part == exercise.body_part)
-                && !state.selected.contains(&exercise.id)
-        })
-        .map(|exercise| exercise.name.clone())
-        .collect();
     let mut content = iced::widget::column![
-        iced::widget::text(state.phase_name.as_str())
-            .size(13)
-            .color(crate::style::MUTED),
+        crate::ui::muted(state.phase_name.as_str()),
         crate::ui::text_field(
             common.name,
             text.name_hint,
@@ -234,61 +252,81 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             |value| crate::app::Message::TemplateForm(Message::Name(value)),
             crate::keyboard::Kind::Text,
         ),
-        crate::ui::pick_field(
-            text.filter,
-            filter_options,
-            Some(filter_selected),
-            |value| { crate::app::Message::TemplateForm(Message::Filter(value)) },
-        ),
-        crate::ui::pick_field(text.pick_exercise, options, None, |label| {
-            crate::app::Message::TemplateForm(Message::Pick(label))
-        },),
-        crate::ui::section_title(text.selected),
     ]
     .spacing(10);
-
-    if state.selected.is_empty()
+    let filter = |value| crate::app::Message::TemplateForm(Message::Filter(value));
+    if state.id.is_none()
     {
-        content = content.push(crate::ui::muted(text.no_items));
+        content = content.push(crate::ui::exercises::checklist(
+            app.lang,
+            &state.exercises,
+            &state.selected,
+            state.filter.as_deref(),
+            filter,
+            |id, checked| crate::app::Message::TemplateForm(Message::Toggle(id, checked)),
+        ));
     }
-    let mut groups: Vec<(&str, Vec<(usize, &crate::model::Exercise)>)> = Vec::new();
-    for (index, exercise_id) in state.selected.iter().enumerate()
+    else
     {
-        let Some(exercise) = state
+        content = content.push(crate::ui::exercises::filter(
+            app.lang,
+            &state.exercises,
+            state.filter.as_deref(),
+            filter,
+        ));
+        let options: Vec<String> = state
             .exercises
             .iter()
-            .find(|exercise| exercise.id == *exercise_id)
-        else
+            .filter(|exercise| {
+                state
+                    .filter
+                    .as_deref()
+                    .is_none_or(|part| part == exercise.body_part)
+                    && !state.selected.contains(&exercise.id)
+            })
+            .map(|exercise| exercise.name.clone())
+            .collect();
+        content = content
+            .push(crate::ui::pick_field(
+                text.pick_exercise,
+                options,
+                None,
+                |label| crate::app::Message::TemplateForm(Message::Pick(label)),
+            ))
+            .push(crate::ui::section_title(text.selected));
+
+        if state.selected.is_empty()
         {
-            continue;
-        };
-        match groups
-            .iter_mut()
-            .find(|(part, _)| *part == exercise.body_part)
-        {
-            Some((_, rows)) => rows.push((index, exercise)),
-            None => groups.push((&exercise.body_part, vec![(index, exercise)])),
+            content = content.push(crate::ui::muted(text.no_items));
         }
-    }
-    groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
-    for (part, rows) in groups
-    {
-        content = content.push(crate::ui::section_title(crate::i18n::part_label(
-            app.lang, part,
-        )));
-        for (index, exercise) in rows
+        for (index, exercise_id) in state.selected.iter().enumerate()
         {
+            let Some(exercise) = state
+                .exercises
+                .iter()
+                .find(|exercise| exercise.id == *exercise_id)
+            else
+            {
+                continue;
+            };
             content = content.push(crate::ui::card(
                 iced::widget::column![
-                    crate::ui::navigation::title(&exercise.name, 16),
+                    iced::widget::row![
+                        crate::ui::navigation::title(&exercise.name, 16),
+                        crate::ui::badge(
+                            crate::i18n::part_label(app.lang, &exercise.body_part),
+                            crate::style::PRIMARY_LIGHT
+                        ),
+                    ]
+                    .align_y(iced::Alignment::Center),
                     crate::ui::action_row([
                         crate::ui::ghost_button(
                             text.move_up,
-                            crate::app::Message::TemplateForm(Message::MoveUp(index)),
+                            crate::app::Message::TemplateForm(Message::Move(index, -1)),
                         ),
                         crate::ui::ghost_button(
                             text.move_down,
-                            crate::app::Message::TemplateForm(Message::MoveDown(index)),
+                            crate::app::Message::TemplateForm(Message::Move(index, 1)),
                         ),
                         crate::ui::ghost_button(
                             common.remove,
@@ -300,7 +338,6 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             ));
         }
     }
-
     crate::ui::form_page(
         app,
         if state.id.is_some()

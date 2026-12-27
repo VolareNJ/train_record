@@ -1,208 +1,190 @@
-#[derive(Debug, Clone, Default)]
-pub struct Item
+#[derive(Debug, Clone)]
+struct Item
 {
-    pub exercise_id: i64,
-    pub name: String,
-    pub sets: String,
-    pub reps: String,
-    pub weight: String,
-    pub rest: String,
-    pub key_points: String,
-    pub note: String,
+    saved_id: Option<i64>,
+    exercise_id: i64,
+    name: String,
+    sets: String,
+    reps: String,
+    load: crate::weight::Load,
+    rest: String,
+    key_points: String,
+    note: String,
 }
 
 impl Item
 {
-    fn from_exercise(exercise: &crate::model::Exercise) -> Self
-    {
-        Self {
-            exercise_id: exercise.id,
-            name: exercise.name.clone(),
-            sets: exercise.default_sets.to_string(),
-            reps: exercise.default_reps.to_string(),
-            weight: String::new(),
-            rest: String::new(),
-            key_points: exercise.key_points.clone(),
-            note: String::new(),
-        }
-    }
-
-    fn from_plan_item(
-        item: &crate::model::PlanItem,
-        exercise: Option<&crate::model::Exercise>,
-    ) -> Self
-    {
-        let sets = item
-            .plan_sets
-            .or_else(|| exercise.map(|exercise| exercise.default_sets))
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        let reps = item
-            .plan_reps
-            .or_else(|| exercise.map(|exercise| exercise.default_reps))
-            .map(|value| value.to_string())
-            .unwrap_or_default();
-        let key_points = item
-            .plan_key_points
-            .clone()
-            .or_else(|| exercise.map(|exercise| exercise.key_points.clone()))
-            .unwrap_or_default();
-        Self {
-            exercise_id: item.exercise_id,
-            name: item.exercise_name.clone(),
-            sets,
-            reps,
-            weight: item
-                .plan_weight
-                .map(|value| format!("{value:.1}"))
-                .unwrap_or_default(),
-            rest: item
-                .plan_rest
-                .map(|value| value.to_string())
-                .unwrap_or_default(),
-            key_points,
-            note: item.plan_note.clone().unwrap_or_default(),
-        }
-    }
-
-    fn from_template_item(
+    fn new(
         exercise: &crate::model::Exercise,
-        template_item: Option<&crate::model::TemplateItem>,
+        saved: Option<&crate::model::PlanItem>,
+        body: Option<f64>,
     ) -> Self
     {
-        let sets = template_item
-            .and_then(|item| item.plan_sets)
-            .unwrap_or(exercise.default_sets);
-        let reps = template_item
-            .and_then(|item| item.plan_reps)
-            .unwrap_or(exercise.default_reps);
         Self {
+            saved_id: saved.map(|item| item.id),
             exercise_id: exercise.id,
             name: exercise.name.clone(),
-            sets: sets.to_string(),
-            reps: reps.to_string(),
-            weight: String::new(),
-            rest: String::new(),
-            key_points: exercise.key_points.clone(),
-            note: String::new(),
+            sets: saved
+                .and_then(|i| i.plan_sets)
+                .unwrap_or(exercise.default_sets)
+                .to_string(),
+            reps: saved
+                .and_then(|i| i.plan_reps)
+                .unwrap_or(exercise.default_reps)
+                .to_string(),
+            load: crate::weight::Load::new(
+                &exercise.default_mode,
+                &exercise.default_unit,
+                exercise.bar_weight,
+                body,
+                saved.and_then(|i| i.plan_weight),
+            ),
+            rest: saved
+                .and_then(|i| i.plan_rest)
+                .map(|v| v.to_string())
+                .unwrap_or_default(),
+            key_points: saved
+                .and_then(|i| i.plan_key_points.as_ref())
+                .unwrap_or(&exercise.key_points)
+                .clone(),
+            note: saved.and_then(|i| i.plan_note.clone()).unwrap_or_default(),
         }
+    }
+
+    fn input(&self) -> Option<crate::model::PlanItemInput>
+    {
+        fn number(value: &str) -> Option<Option<i64>>
+        {
+            if value.trim().is_empty()
+            {
+                Some(None)
+            }
+            else
+            {
+                value.trim().parse().ok().filter(|n| *n >= 0).map(Some)
+            }
+        }
+        let optional = |value: &str| (!value.trim().is_empty()).then(|| value.trim().to_string());
+        if !self.load.valid() || self.load.actual.is_some_and(|v| v < 0.0)
+        {
+            return None;
+        }
+        Some(crate::model::PlanItemInput {
+            exercise_id: self.exercise_id,
+            plan_sets: number(&self.sets)?,
+            plan_reps: number(&self.reps)?,
+            plan_weight: self.load.actual,
+            plan_rest: number(&self.rest)?,
+            plan_key_points: optional(&self.key_points),
+            plan_note: optional(&self.note),
+        })
     }
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct State
 {
-    pub id: Option<i64>,
-    pub phase_id: i64,
-    pub return_home: bool,
-    pub phase_name: String,
-    pub date: String,
-    pub note: String,
-    pub items: Vec<Item>,
-    pub exercises: Vec<crate::model::Exercise>,
-    pub filter: Option<String>,
+    id: Option<i64>,
+    template_id: Option<i64>,
+    date: String,
+    note: String,
+    selected: Vec<i64>,
+    items: Vec<Item>,
+    changed_items: bool,
+    filter: Option<String>,
     pub saving: bool,
-    pub error: Option<String>,
+    error: Option<String>,
+}
+
+pub fn start(app: &mut crate::app::App, template_id: Option<i64>)
+{
+    app.plan_form = State {
+        date: crate::platform::today(),
+        template_id,
+        ..Default::default()
+    };
+    app.plans.confirm_delete = None;
+    app.route = crate::app::Nav::NewPlan;
 }
 
 impl State
 {
-    fn back(&self) -> crate::app::Nav
+    pub fn from_plan(plan: &crate::model::Plan, app: &crate::app::App) -> Self
     {
-        if self.return_home
-        {
-            crate::app::Nav::Home(crate::app::Tab::Today)
-        }
-        else
-        {
-            crate::app::Nav::Plans
-        }
-    }
-
-    pub fn new(
-        phase_id: i64,
-        phase_name: String,
-        exercises: &[crate::model::Exercise],
-        date: String,
-    ) -> Self
-    {
-        Self {
-            id: None,
-            phase_id,
-            return_home: false,
-            phase_name,
-            date,
-            note: String::new(),
-            items: Vec::new(),
-            exercises: exercises.to_vec(),
-            filter: None,
-            saving: false,
-            error: None,
-        }
-    }
-
-    pub fn from_template(
-        phase_id: i64,
-        phase_name: String,
-        template: &crate::model::Template,
-        exercises: &[crate::model::Exercise],
-        date: String,
-    ) -> Self
-    {
-        let items = template
-            .items
-            .iter()
-            .filter_map(|template_item| {
-                exercises
-                    .iter()
-                    .find(|exercise| exercise.id == template_item.exercise_id)
-                    .map(|exercise| Item::from_template_item(exercise, Some(template_item)))
-            })
-            .collect();
-        Self {
-            id: None,
-            phase_id,
-            return_home: false,
-            phase_name,
-            date,
-            note: String::new(),
-            items,
-            exercises: exercises.to_vec(),
-            filter: None,
-            saving: false,
-            error: None,
-        }
-    }
-
-    pub fn from_plan(
-        phase_id: i64,
-        phase_name: String,
-        plan: &crate::model::Plan,
-        exercises: &[crate::model::Exercise],
-    ) -> Self
-    {
+        let body = app.user.as_ref().and_then(|u| u.body_weight);
         let items = plan
             .items
             .iter()
             .map(|item| {
-                let exercise = exercises
-                    .iter()
-                    .find(|exercise| exercise.id == item.exercise_id);
-                Item::from_plan_item(item, exercise)
+                let exercise = app.plans.exercise(item.exercise_id)?;
+                Some(Item::new(exercise, Some(item), body))
             })
-            .collect();
+            .collect::<Option<Vec<_>>>();
+        let error = items
+            .is_none()
+            .then(|| crate::copy::plan::text(app.lang).missing_exercise.into());
         Self {
             id: Some(plan.id),
-            phase_id,
-            return_home: false,
-            phase_name,
             date: plan.date.clone(),
             note: plan.note.clone(),
-            items,
-            exercises: exercises.to_vec(),
-            filter: None,
-            saving: false,
-            error: None,
+            items: items.unwrap_or_default(),
+            error,
+            ..Default::default()
+        }
+    }
+
+    fn inputs(
+        &self,
+        plans: &super::plans::State,
+        text: crate::copy::plan::Text,
+    ) -> Result<Vec<crate::model::PlanItemInput>, &'static str>
+    {
+        let initial = |id, sets: Option<i64>, reps: Option<i64>| -> Result<_, &'static str> {
+            let exercise = plans.exercise(id).ok_or(text.missing_exercise)?;
+            Ok(crate::model::PlanItemInput {
+                exercise_id: id,
+                plan_sets: sets.or(Some(exercise.default_sets)),
+                plan_reps: reps.or(Some(exercise.default_reps)),
+                plan_weight: None,
+                plan_rest: None,
+                plan_key_points: Some(exercise.key_points.clone()),
+                plan_note: None,
+            })
+        };
+        let items = if self.id.is_some()
+        {
+            self.items
+                .iter()
+                .map(|item| item.input().ok_or(text.invalid_number))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        else if let Some(id) = self.template_id
+        {
+            let template = plans
+                .templates
+                .iter()
+                .find(|template| template.id == id)
+                .ok_or(text.missing_exercise)?;
+            template
+                .items
+                .iter()
+                .map(|item| initial(item.exercise_id, item.plan_sets, item.plan_reps))
+                .collect::<Result<Vec<_>, _>>()?
+        }
+        else
+        {
+            self.selected
+                .iter()
+                .map(|id| initial(*id, None, None))
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if items.is_empty()
+        {
+            Err(text.no_items)
+        }
+        else
+        {
+            Ok(items)
         }
     }
 }
@@ -213,16 +195,18 @@ pub enum Message
     Date(String),
     DateShortcut(i64),
     Note(String),
+    Template(Option<i64>),
     Filter(String),
+    Toggle(i64, bool),
     Pick(String),
     ItemSets(usize, String),
     ItemReps(usize, String),
-    ItemWeight(usize, String),
+    Load(usize, crate::weight::Change),
     ItemRest(usize, String),
     ItemKeyPoints(usize, String),
     ItemNote(usize, String),
-    MoveUp(usize),
-    MoveDown(usize),
+    Move(usize, isize),
+    Moved(i64, usize, usize, Result<(), crate::api::ApiError>),
     RemoveItem(usize),
     Save,
     Saved(Result<crate::model::Plan, crate::api::ApiError>),
@@ -231,293 +215,297 @@ pub enum Message
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
     let text = crate::copy::plan::text(app.lang);
+    let state = &mut app.plan_form;
+    if app.plans.deleting
+        || state.saving && !matches!(message, Message::Moved(..) | Message::Saved(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
-        Message::Date(value) =>
-        {
-            app.plan_form.date = value;
-            iced::Task::none()
-        },
+        Message::Date(value) => state.date = value,
         Message::DateShortcut(delta) =>
         {
             if let Some(date) = crate::platform::add_days(&crate::platform::today(), delta)
             {
-                app.plan_form.date = date;
+                state.date = date;
             }
-            iced::Task::none()
         },
-        Message::Note(value) =>
-        {
-            app.plan_form.note = value;
-            iced::Task::none()
-        },
+        Message::Note(value) => state.note = value,
+        Message::Template(id) => state.template_id = id,
         Message::Filter(value) =>
         {
-            app.plan_form.filter = if value == crate::copy::plan::text(app.lang).all_parts
-            {
-                None
-            }
-            else
-            {
-                Some(crate::i18n::part_code(app.lang, &value))
-            };
-            iced::Task::none()
+            state.filter =
+                (value != text.all_parts).then(|| crate::i18n::part_code(app.lang, &value));
+        },
+        Message::Toggle(id, selected) =>
+        {
+            crate::ui::exercises::toggle(&mut state.selected, id, selected)
         },
         Message::Pick(label) =>
         {
             if let Some(exercise) = app
-                .plan_form
+                .plans
                 .exercises
                 .iter()
                 .find(|exercise| exercise.name == label)
-            {
-                if app
-                    .plan_form
+                && !state
                     .items
                     .iter()
                     .any(|item| item.exercise_id == exercise.id)
+            {
+                let body = app.user.as_ref().and_then(|u| u.body_weight);
+                state.items.push(Item::new(exercise, None, body));
+                state.changed_items = true;
+            }
+        },
+        Message::ItemSets(index, value) => state.items[index].sets = value,
+        Message::ItemReps(index, value) => state.items[index].reps = value,
+        Message::ItemRest(index, value) => state.items[index].rest = value,
+        Message::ItemKeyPoints(index, value) => state.items[index].key_points = value,
+        Message::ItemNote(index, value) => state.items[index].note = value,
+        Message::Load(index, change) => state.items[index].load.update(change),
+        Message::Move(index, delta) =>
+        {
+            let Some(target) = index
+                .checked_add_signed(delta)
+                .filter(|t| *t < state.items.len())
+            else
+            {
+                return iced::Task::none();
+            };
+            if let (Some(id), Some(item_id)) = (state.id, state.items[index].saved_id)
+                && !state.changed_items
+            {
+                let api = app.api.clone();
+                let dir = if delta < 0 { "up" } else { "down" };
+                state.saving = true;
+                return iced::Task::perform(
+                    async move { api.move_item("plans", id, item_id, dir).await },
+                    move |result| {
+                        crate::app::Message::PlanForm(Message::Moved(id, index, target, result))
+                    },
+                );
+            }
+            state.items.swap(index, target);
+        },
+        Message::Moved(id, index, target, result) =>
+        {
+            if state.id == Some(id) && state.saving
+            {
+                state.saving = false;
+                if let Err(error) = result
                 {
-                    app.toast = Some(text.duplicate.to_string());
+                    return crate::app::report_error(app, error);
                 }
-                else
-                {
-                    app.plan_form.items.push(Item::from_exercise(exercise));
-                }
+                state.items.swap(index, target);
+                app.today.data = None;
             }
-            iced::Task::none()
-        },
-        Message::ItemSets(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.sets = value;
-            }
-            iced::Task::none()
-        },
-        Message::ItemReps(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.reps = value;
-            }
-            iced::Task::none()
-        },
-        Message::ItemWeight(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.weight = value;
-            }
-            iced::Task::none()
-        },
-        Message::ItemRest(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.rest = value;
-            }
-            iced::Task::none()
-        },
-        Message::ItemKeyPoints(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.key_points = value;
-            }
-            iced::Task::none()
-        },
-        Message::ItemNote(index, value) =>
-        {
-            if let Some(item) = app.plan_form.items.get_mut(index)
-            {
-                item.note = value;
-            }
-            iced::Task::none()
-        },
-        Message::MoveUp(index) =>
-        {
-            if index > 0 && index < app.plan_form.items.len()
-            {
-                app.plan_form.items.swap(index, index - 1);
-            }
-            iced::Task::none()
-        },
-        Message::MoveDown(index) =>
-        {
-            if index + 1 < app.plan_form.items.len()
-            {
-                app.plan_form.items.swap(index, index + 1);
-            }
-            iced::Task::none()
         },
         Message::RemoveItem(index) =>
         {
-            if index < app.plan_form.items.len()
+            if index < state.items.len()
             {
-                app.plan_form.items.remove(index);
+                state.items.remove(index);
+                state.changed_items = true;
             }
-            iced::Task::none()
         },
         Message::Save =>
         {
-            if !crate::platform::valid_date(app.plan_form.date.trim())
+            if app.plans.loading
+                || app.plans.error.is_some()
+                || app.phases.archived(app.plans.phase_id)
             {
-                app.plan_form.error = Some(text.invalid_date.to_string());
                 return iced::Task::none();
             }
-            if app.plan_form.items.is_empty()
+            if !crate::platform::valid_date(state.date.trim())
             {
-                app.plan_form.error = Some(text.no_items.to_string());
+                state.error = Some(text.invalid_date.into());
                 return iced::Task::none();
             }
-            let mut items = Vec::with_capacity(app.plan_form.items.len());
-            for item in &app.plan_form.items
+            let items = match state.inputs(&app.plans, text)
             {
-                let sets = parse_optional::<i64>(&item.sets);
-                let reps = parse_optional::<i64>(&item.reps);
-                let weight = parse_optional::<f64>(&item.weight);
-                let rest = parse_optional::<i64>(&item.rest);
-                if sets.is_none() != item.sets.trim().is_empty()
-                    || reps.is_none() != item.reps.trim().is_empty()
-                    || weight.is_none() != item.weight.trim().is_empty()
-                    || rest.is_none() != item.rest.trim().is_empty()
+                Ok(items) => items,
+                Err(message) =>
                 {
-                    app.plan_form.error = Some(text.invalid_number.to_string());
+                    state.error = Some(message.into());
                     return iced::Task::none();
-                }
-                if sets.is_some_and(|value| value < 0)
-                    || reps.is_some_and(|value| value < 0)
-                    || weight.is_some_and(|value| value < 0.0)
-                    || rest.is_some_and(|value| value < 0)
-                {
-                    app.plan_form.error = Some(text.invalid_number.to_string());
-                    return iced::Task::none();
-                }
-                items.push(crate::model::PlanItemInput {
-                    exercise_id: item.exercise_id,
-                    plan_sets: sets,
-                    plan_reps: reps,
-                    plan_weight: weight,
-                    plan_rest: rest,
-                    plan_key_points: optional_text(&item.key_points),
-                    plan_note: optional_text(&item.note),
-                });
+                },
+            };
+            if app
+                .plans
+                .plans
+                .iter()
+                .any(|p| Some(p.id) != state.id && p.date == state.date.trim())
+            {
+                state.error = Some(text.date_exists_hint.into());
+                return iced::Task::none();
             }
             let input = crate::model::PlanInput {
-                date: app.plan_form.date.trim().to_string(),
-                note: app.plan_form.note.clone(),
+                date: state.date.trim().into(),
+                note: state.note.clone(),
                 items,
             };
             let api = app.api.clone();
-            let id = app.plan_form.id;
-            let phase_id = app.plan_form.phase_id;
-            let date_exists = text.date_exists_hint.to_string();
-            app.plan_form.saving = true;
-            app.plan_form.error = None;
-            iced::Task::perform(
+            let id = state.id;
+            let phase_id = app.plans.phase_id;
+            state.saving = true;
+            state.error = None;
+            return iced::Task::perform(
                 async move {
                     match id
                     {
                         Some(id) => api.plan_update(id, &input).await,
-                        None =>
-                        {
-                            let existing = api.plans(phase_id, Some(&input.date)).await?;
-                            if !existing.is_empty()
-                            {
-                                return Err(crate::api::ApiError::Api(date_exists));
-                            }
-                            api.plan_create(phase_id, &input).await
-                        },
+                        None => api.plan_create(phase_id, &input).await,
                     }
                 },
                 |result| crate::app::Message::PlanForm(Message::Saved(result)),
-            )
+            );
         },
-        Message::Saved(result) => match result
+        Message::Saved(result) =>
         {
-            Ok(_) =>
+            state.saving = false;
+            match result
             {
-                app.plan_form.saving = false;
-                app.today.data = None;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                crate::app::navigate(app, app.plan_form.back())
-            },
-            Err(error) =>
-            {
-                app.plan_form.saving = false;
-                if matches!(error, crate::api::ApiError::Unauthorized)
+                Ok(plan) =>
                 {
-                    crate::app::report_error(app, error)
-                }
-                else
+                    app.today.data = None;
+                    app.toast = Some(crate::copy::common(app.lang).saved.into());
+                    if state.id.is_some()
+                    {
+                        return crate::app::navigate(app, crate::app::Nav::Plans);
+                    }
+                    app.plan_form = State::from_plan(&plan, app);
+                    app.route = crate::app::Nav::PlanForm;
+                },
+                Err(error @ crate::api::ApiError::Unauthorized) =>
                 {
-                    app.plan_form.error = Some(error.to_string());
-                    iced::Task::none()
-                }
-            },
+                    return crate::app::report_error(app, error);
+                },
+                Err(error) => state.error = Some(error.to_string()),
+            }
         },
     }
+    iced::Task::none()
 }
 
-fn parse_optional<T>(value: &str) -> Option<T>
-where
-    T: std::str::FromStr,
+#[cfg(test)]
+#[test]
+fn template_selection_overrides_manual_selection_without_losing_it()
 {
-    let value = value.trim();
-    if value.is_empty()
-    {
-        None
-    }
-    else
-    {
-        value.parse::<T>().ok()
-    }
+    let plans = super::plans::State {
+        exercises: serde_json::from_value(serde_json::json!([
+            {"id": 4, "name": "row", "body_part": "back", "default_mode": "bar", "bar_weight": 20,
+             "default_unit": "kg", "default_sets": 3, "default_reps": 8, "key_points": "A"},
+            {"id": 5, "name": "press", "body_part": "chest", "default_mode": "std", "bar_weight": 0,
+             "default_unit": "kg", "default_sets": 2, "default_reps": 10, "key_points": "B"}
+        ]))
+        .unwrap(),
+        templates: serde_json::from_value(serde_json::json!([
+            {"id": 1, "name": "T", "items": [
+                {"id": 2, "exercise_id": 5, "exercise_name": "press", "plan_sets": 6},
+                {"id": 3, "exercise_id": 4, "exercise_name": "row", "plan_reps": 12}
+            ]}
+        ]))
+        .unwrap(),
+        ..Default::default()
+    };
+    let text = crate::copy::plan::text(crate::i18n::Lang::Zh);
+    let mut form = State::default();
+    assert!(form.inputs(&plans, text).is_err());
+    crate::ui::exercises::toggle(&mut form.selected, 4, true);
+    crate::ui::exercises::toggle(&mut form.selected, 4, true);
+    form.template_id = Some(1);
+    let template = form.inputs(&plans, text).unwrap();
+    assert_eq!(template.len(), 2);
+    assert_eq!(template[0].exercise_id, 5);
+    assert_eq!(
+        (template[0].plan_sets, template[0].plan_reps),
+        (Some(6), Some(10))
+    );
+    assert_eq!(
+        (template[1].plan_sets, template[1].plan_reps),
+        (Some(3), Some(12))
+    );
+    form.template_id = None;
+    let manual = form.inputs(&plans, text).unwrap();
+    assert_eq!(manual.len(), 1);
+    assert_eq!(manual[0].exercise_id, 4);
+    assert_eq!(manual[0].plan_key_points.as_deref(), Some("A"));
+    assert_eq!(manual[0].plan_reps, Some(8));
+    form.template_id = Some(99);
+    assert!(form.inputs(&plans, text).is_err());
 }
 
-fn optional_text(value: &str) -> Option<String>
+fn selection(app: &crate::app::App) -> crate::ui::El<'_>
 {
-    let value = value.trim();
-    if value.is_empty()
+    let text = crate::copy::plan::text(app.lang);
+    let state = &app.plan_form;
+    let mut content = iced::widget::column![].spacing(8);
+    if !app.plans.templates.is_empty()
     {
-        None
+        let selected = state.template_id.unwrap_or_default();
+        content = content
+            .push(crate::ui::section_title(text.from_template))
+            .push(
+                iced::widget::radio(text.manual, 0_i64, Some(selected), |_| {
+                    crate::app::Message::PlanForm(Message::Template(None))
+                })
+                .style(crate::style::radio)
+                .size(22)
+                .spacing(10)
+                .text_size(15),
+            );
+        for template in &app.plans.templates
+        {
+            content = content.push(
+                iced::widget::radio(&template.name, template.id, Some(selected), |id| {
+                    crate::app::Message::PlanForm(Message::Template(Some(id)))
+                })
+                .style(crate::style::radio)
+                .size(22)
+                .spacing(10)
+                .text_size(15),
+            );
+            if selected == template.id
+            {
+                content = content.push(crate::ui::muted(
+                    template
+                        .items
+                        .iter()
+                        .map(|item| item.exercise_name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(" / "),
+                ));
+            }
+        }
     }
-    else
+    if state.template_id.is_none()
     {
-        Some(value.to_string())
+        content = content.push(crate::ui::exercises::checklist(
+            app.lang,
+            &app.plans.exercises,
+            &state.selected,
+            state.filter.as_deref(),
+            |value| crate::app::Message::PlanForm(Message::Filter(value)),
+            |id, checked| crate::app::Message::PlanForm(Message::Toggle(id, checked)),
+        ));
     }
+    content.into()
 }
 
-pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
+fn editor(app: &crate::app::App, id: i64) -> crate::ui::El<'_>
 {
     let text = crate::copy::plan::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.plan_form;
-    let mut parts = state
-        .exercises
-        .iter()
-        .map(|exercise| exercise.body_part.clone())
-        .collect::<Vec<_>>();
-    parts.sort_by_key(|part| crate::weight::part_rank(part));
-    parts.dedup();
-    let mut filter_options = vec![text.all_parts.to_string()];
-    filter_options.extend(
-        parts
-            .iter()
-            .map(|part| crate::i18n::part_label(app.lang, part)),
-    );
-    let filter_selected = state
-        .filter
-        .as_deref()
-        .map(|part| crate::i18n::part_label(app.lang, part))
-        .unwrap_or_else(|| text.all_parts.to_string());
-    let options: Vec<String> = state
+    let filter = state.filter.as_deref();
+    let options = app
+        .plans
         .exercises
         .iter()
         .filter(|exercise| {
-            state
-                .filter
-                .as_deref()
-                .is_none_or(|part| part == exercise.body_part)
+            filter.is_none_or(|part| part == exercise.body_part)
                 && !state
                     .items
                     .iter()
@@ -526,29 +514,197 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .map(|exercise| exercise.name.clone())
         .collect();
     let mut content = iced::widget::column![
-        iced::widget::text(state.phase_name.as_str())
-            .size(12)
-            .font(crate::style::medium())
-            .color(crate::style::PRIMARY_LIGHT),
+        crate::ui::exercises::filter(app.lang, &app.plans.exercises, filter, |value| {
+            crate::app::Message::PlanForm(Message::Filter(value))
+        }),
+        crate::ui::pick_field(text.add_exercise, options, None, |label| {
+            crate::app::Message::PlanForm(Message::Pick(label))
+        }),
+    ]
+    .spacing(12);
+    for (index, item) in state.items.iter().enumerate()
+    {
+        let send = crate::app::Message::PlanForm;
+        let mut card = iced::widget::column![
+            crate::ui::navigation::title(&item.name, 17),
+            crate::ui::action_row([
+                crate::ui::ghost_button(text.move_up, send(Message::Move(index, -1))),
+                crate::ui::ghost_button(text.move_down, send(Message::Move(index, 1))),
+                crate::ui::ghost_button(common.remove, send(Message::RemoveItem(index))),
+            ]),
+        ]
+        .spacing(8);
+        if let Some(exercise) = app.plans.exercise(item.exercise_id)
+            && let Some(last) = &exercise.last_record
+        {
+            let observed = common.observed_label(
+                &last.mode,
+                last.weight,
+                exercise.bar_weight,
+                app.user.as_ref().and_then(|u| u.body_weight),
+                &exercise.default_unit,
+            );
+            card = card.push(crate::ui::muted(format!(
+                "{} · {} kg · {observed}",
+                last.record_date, last.weight
+            )));
+            if !last.strategy.is_empty()
+            {
+                card = card.push(crate::ui::stat_line(
+                    crate::copy::today::text(app.lang).strategy_hint,
+                    last.strategy.as_str(),
+                ));
+            }
+        }
+        card = card
+            .push(crate::ui::text_field(
+                text.item_note,
+                "",
+                &item.note,
+                move |value| send(Message::ItemNote(index, value)),
+                crate::keyboard::Kind::Text,
+            ))
+            .push(crate::ui::load::fields(
+                app.lang,
+                &item.load,
+                move |change| send(Message::Load(index, change)),
+            ))
+            .push(
+                iced::widget::row![
+                    crate::ui::text_field(
+                        common.sets,
+                        "",
+                        &item.sets,
+                        move |value| send(Message::ItemSets(index, value)),
+                        crate::keyboard::Kind::Integer
+                    )
+                    .width(iced::Length::Fill),
+                    crate::ui::text_field(
+                        common.reps,
+                        "",
+                        &item.reps,
+                        move |value| send(Message::ItemReps(index, value)),
+                        crate::keyboard::Kind::Integer
+                    )
+                    .width(iced::Length::Fill),
+                    crate::ui::text_field(
+                        common.rest,
+                        "",
+                        &item.rest,
+                        move |value| send(Message::ItemRest(index, value)),
+                        crate::keyboard::Kind::Integer
+                    )
+                    .width(iced::Length::Fill),
+                ]
+                .spacing(8),
+            )
+            .push(crate::ui::text_field(
+                common.key_points,
+                "",
+                &item.key_points,
+                move |value| send(Message::ItemKeyPoints(index, value)),
+                crate::keyboard::Kind::Text,
+            ));
+        content = content.push(crate::ui::flat_card(card));
+    }
+    if app.plans.confirm_delete == Some(id)
+    {
+        content = content.push(super::plans::delete_confirmation(app.lang, id));
+    }
+    else
+    {
+        content = content.push(crate::ui::centered(crate::ui::danger_outline_button(
+            text.delete_plan,
+            crate::app::Message::Plans(super::plans::Message::Delete(id)),
+        )));
+    }
+    content.into()
+}
+
+pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
+{
+    let text = crate::copy::plan::text(app.lang);
+    let common = crate::copy::common(app.lang);
+    let state = &app.plan_form;
+    let title = if state.id.is_some()
+    {
+        text.edit_title
+    }
+    else
+    {
+        text.create_title
+    };
+    if app.phases.archived(app.plans.phase_id)
+    {
+        let list = iced::widget::column![
+            crate::ui::section_title(&state.date),
+            crate::ui::muted(crate::copy::phase::text(app.lang).archived_hint),
+            crate::ui::muted(&state.note),
+        ]
+        .spacing(12)
+        .extend(state.items.iter().map(|item| {
+            crate::ui::card(
+                iced::widget::column![
+                    crate::ui::section_title(&item.name),
+                    crate::ui::muted(format!(
+                        "{}*{} · {}",
+                        item.sets,
+                        item.reps,
+                        item.load
+                            .actual
+                            .map_or_else(|| common.not_set.into(), |kg| format!("{kg} kg"))
+                    )),
+                    crate::ui::muted(&item.note),
+                    crate::ui::muted(&item.key_points),
+                ]
+                .spacing(6),
+            )
+        }));
+        return crate::ui::detail_page(app, text.title, crate::app::Nav::Plans, list.into());
+    }
+    if app.plans.loading
+    {
+        return crate::ui::detail_page(
+            app,
+            title,
+            crate::app::Nav::Plans,
+            crate::ui::loading(common.loading),
+        );
+    }
+    if let Some(error) = &app.plans.error
+    {
+        let retry = crate::ui::secondary_button(
+            common.retry,
+            crate::app::Message::Plans(super::plans::Message::Refresh),
+        );
+        return crate::ui::detail_page(
+            app,
+            title,
+            crate::app::Nav::Plans,
+            crate::ui::error_card(app.lang, error, Some(retry)),
+        );
+    }
+    let content = iced::widget::column![
+        crate::ui::muted(app.plans.phase_name.as_str()),
         crate::ui::text_field(
             common.date,
-            "2026-10-29",
+            "YYYY-MM-DD",
             &state.date,
             |value| crate::app::Message::PlanForm(Message::Date(value)),
-            crate::keyboard::Kind::Text,
+            crate::keyboard::Kind::Text
         ),
         crate::ui::action_row([
             crate::ui::ghost_button(
                 text.today_date,
-                crate::app::Message::PlanForm(Message::DateShortcut(0)),
+                crate::app::Message::PlanForm(Message::DateShortcut(0))
             ),
             crate::ui::ghost_button(
                 text.tomorrow_date,
-                crate::app::Message::PlanForm(Message::DateShortcut(1)),
+                crate::app::Message::PlanForm(Message::DateShortcut(1))
             ),
             crate::ui::ghost_button(
                 text.yesterday_date,
-                crate::app::Message::PlanForm(Message::DateShortcut(-1)),
+                crate::app::Message::PlanForm(Message::DateShortcut(-1))
             ),
         ]),
         crate::ui::text_field(
@@ -556,143 +712,35 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             "",
             &state.note,
             |value| crate::app::Message::PlanForm(Message::Note(value)),
-            crate::keyboard::Kind::Text,
+            crate::keyboard::Kind::Text
         ),
-        crate::ui::pick_field(
-            text.filter,
-            filter_options,
-            Some(filter_selected),
-            |value| crate::app::Message::PlanForm(Message::Filter(value)),
-        ),
-        crate::ui::pick_field(text.add_exercise, options, None, |label| {
-            crate::app::Message::PlanForm(Message::Pick(label))
-        },),
+        match state.id
+        {
+            Some(id) => editor(app, id),
+            None => selection(app),
+        },
     ]
     .spacing(10);
-
-    if state.items.is_empty()
+    let submit = if state.saving || app.plans.deleting
     {
-        content = content.push(crate::ui::muted(text.no_items));
+        common.saving
     }
-    for (index, item) in state.items.iter().enumerate()
+    else if state.id.is_some()
     {
-        let card = iced::widget::column![
-            crate::ui::navigation::title(&item.name, 16),
-            crate::ui::action_row([
-                crate::ui::ghost_button(
-                    text.move_up,
-                    crate::app::Message::PlanForm(Message::MoveUp(index)),
-                ),
-                crate::ui::ghost_button(
-                    text.move_down,
-                    crate::app::Message::PlanForm(Message::MoveDown(index)),
-                ),
-                crate::ui::ghost_button(
-                    common.remove,
-                    crate::app::Message::PlanForm(Message::RemoveItem(index)),
-                ),
-            ]),
-            iced::widget::row![
-                crate::ui::text_field(
-                    common.sets,
-                    "3",
-                    &item.sets,
-                    move |value| crate::app::Message::PlanForm(Message::ItemSets(index, value)),
-                    crate::keyboard::Kind::Integer,
-                )
-                .width(iced::Length::Fill),
-                crate::ui::text_field(
-                    common.reps,
-                    "8",
-                    &item.reps,
-                    move |value| crate::app::Message::PlanForm(Message::ItemReps(index, value)),
-                    crate::keyboard::Kind::Integer,
-                )
-                .width(iced::Length::Fill),
-            ]
-            .spacing(8),
-            iced::widget::row![
-                crate::ui::text_field(
-                    crate::copy::record::text(app.lang).weight_kg,
-                    "",
-                    &item.weight,
-                    move |value| crate::app::Message::PlanForm(Message::ItemWeight(index, value)),
-                    crate::keyboard::Kind::Decimal,
-                )
-                .width(iced::Length::Fill),
-                crate::ui::text_field(
-                    crate::copy::record::text(app.lang).rest_seconds,
-                    "",
-                    &item.rest,
-                    move |value| crate::app::Message::PlanForm(Message::ItemRest(index, value)),
-                    crate::keyboard::Kind::Integer,
-                )
-                .width(iced::Length::Fill),
-            ]
-            .spacing(8),
-            if let (Ok(weight), Some(exercise)) = (
-                item.weight.trim().parse::<f64>(),
-                state
-                    .exercises
-                    .iter()
-                    .find(|exercise| exercise.id == item.exercise_id),
-            )
-            {
-                iced::widget::text(common.observed_label(
-                    &exercise.default_mode,
-                    weight,
-                    exercise.bar_weight,
-                    app.user.as_ref().and_then(|user| user.body_weight),
-                    &exercise.default_unit,
-                ))
-                .size(12)
-                .color(crate::style::MUTED)
-            }
-            else
-            {
-                iced::widget::text("")
-            },
-            crate::ui::text_field(
-                common.key_points,
-                "",
-                &item.key_points,
-                move |value| crate::app::Message::PlanForm(Message::ItemKeyPoints(index, value)),
-                crate::keyboard::Kind::Text,
-            ),
-            crate::ui::text_field(
-                text.item_note,
-                "",
-                &item.note,
-                move |value| crate::app::Message::PlanForm(Message::ItemNote(index, value)),
-                crate::keyboard::Kind::Text,
-            ),
-        ]
-        .spacing(8);
-        content = content.push(crate::ui::flat_card(card));
+        common.save
     }
-
+    else
+    {
+        text.create
+    };
     crate::ui::form_page(
         app,
-        if state.id.is_some()
-        {
-            text.edit_title
-        }
-        else
-        {
-            text.create_title
-        },
-        state.back(),
+        title,
+        crate::app::Nav::Plans,
         content.into(),
         crate::ui::form_action(
-            if state.saving
-            {
-                common.saving
-            }
-            else
-            {
-                common.save
-            },
-            state.saving,
+            submit,
+            state.saving || app.plans.deleting,
             state.error.as_deref(),
             crate::app::Message::PlanForm(Message::Save),
         ),

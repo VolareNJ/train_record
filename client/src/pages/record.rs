@@ -6,15 +6,9 @@ pub struct State
     pub exercise_id: i64,
     pub exercise_name: String,
     pub body_part: String,
-    pub plan_sets: Option<i64>,
-    pub plan_reps: Option<i64>,
-    pub plan_weight: Option<f64>,
-    pub plan_rest: Option<i64>,
-    pub plan_key_points: Option<String>,
-    pub plan_note: String,
-    pub item_note: Option<String>,
     pub last: Option<crate::model::LastRecord>,
-    pub weight: String,
+    pub record_id: Option<i64>,
+    pub load: crate::weight::Load,
     pub sets: String,
     pub reps: String,
     pub rest: String,
@@ -22,13 +16,9 @@ pub struct State
     pub strategy: String,
     pub key_points: String,
     pub completed: bool,
-    pub mode: String,
-    pub unit: String,
-    pub converter_value: String,
-    pub bar_weight: String,
-    pub body_weight: String,
     pub sync_defaults: bool,
-    pub chart: Option<Vec<crate::model::ExerciseRecord>>,
+    pub config_saving: bool,
+    config_changed: bool,
     pub saving: bool,
     pub error: Option<String>,
     pub confirm_delete: bool,
@@ -36,49 +26,50 @@ pub struct State
 
 impl State
 {
-    pub fn from_item(app: &crate::app::App, plan_id: i64, item: &crate::model::TodayItem) -> Self
+    pub fn from_item(
+        today: &str,
+        plan_id: i64,
+        item: &crate::model::TodayItem,
+        body: Option<f64>,
+    ) -> Self
     {
-        let today = app.today.data.as_ref().map(|today| today.date.as_str());
         let today_record = item
             .last_record
             .as_ref()
-            .filter(|record| Some(record.record_date.as_str()) == today);
-        let last = item.last_record.clone();
+            .filter(|record| record.record_date == today);
+        let previous = item.previous_completed.as_ref();
+        let last = today_record.filter(|record| record.completed).or(previous);
         let weight = today_record
-            .map(|record| format!("{:.1}", record.weight))
-            .or_else(|| item.plan_weight.map(|weight| format!("{weight:.1}")))
-            .or_else(|| last.as_ref().map(|record| format!("{:.1}", record.weight)))
-            .unwrap_or_default();
+            .map(|record| record.weight)
+            .or(item.plan_weight)
+            .or_else(|| previous.map(|record| record.weight));
         let sets = today_record
             .map(|record| record.sets)
             .or(item.plan_sets)
-            .or_else(|| last.as_ref().map(|record| record.sets))
-            .unwrap_or(item.default_sets);
+            .or_else(|| previous.map(|record| record.sets));
         let reps = today_record
             .map(|record| record.reps)
             .or(item.plan_reps)
-            .or_else(|| last.as_ref().map(|record| record.reps))
-            .unwrap_or(item.default_reps);
+            .or_else(|| previous.map(|record| record.reps));
         let rest = today_record
             .map(|record| record.rest)
             .or(item.plan_rest)
-            .or_else(|| last.as_ref().map(|record| record.rest))
-            .unwrap_or(0);
+            .or_else(|| previous.map(|record| record.rest));
         let mode = today_record
-            .map(|record| record.mode.clone())
-            .or_else(|| last.as_ref().map(|record| record.mode.clone()))
-            .unwrap_or_else(|| item.default_mode.clone());
+            .or(previous)
+            .map_or(item.default_mode.as_str(), |record| &record.mode);
         let key_points = today_record
-            .map(|record| record.key_points.clone())
-            .or(item.plan_key_points.clone())
-            .or_else(|| last.as_ref().map(|record| record.key_points.clone()))
-            .unwrap_or_else(|| item.default_key_points.clone());
-        let body_weight = app
-            .user
-            .as_ref()
-            .and_then(|user| user.body_weight)
-            .map(|weight| format!("{weight:.1}"))
-            .unwrap_or_else(|| "70".to_string());
+            .map(|record| &record.key_points)
+            .or(item.plan_key_points.as_ref())
+            .or_else(|| previous.map(|record| &record.key_points))
+            .unwrap_or(&item.default_key_points);
+        let mut load =
+            crate::weight::Load::new(mode, &item.default_unit, item.bar_weight, body, weight);
+        if today_record.is_none()
+        {
+            load.recalculate();
+        }
+        let field = |value: Option<i64>| value.map(|v| v.to_string()).unwrap_or_default();
 
         Self {
             plan_id,
@@ -86,64 +77,21 @@ impl State
             exercise_id: item.exercise_id,
             exercise_name: item.exercise_name.clone(),
             body_part: item.body_part.clone(),
-            plan_sets: item.plan_sets,
-            plan_reps: item.plan_reps,
-            plan_weight: item.plan_weight,
-            plan_rest: item.plan_rest,
-            plan_key_points: item.plan_key_points.clone(),
-            plan_note: String::new(),
-            item_note: item.plan_note.clone(),
-            last,
-            weight,
-            sets: sets.to_string(),
-            reps: reps.to_string(),
-            rest: rest.to_string(),
+            last: last.cloned(),
+            record_id: today_record.map(|record| record.id),
+            load,
+            sets: field(sets),
+            reps: field(reps),
+            rest: field(rest),
             feeling: today_record
                 .map(|record| record.feeling.clone())
                 .unwrap_or_default(),
             strategy: today_record
                 .map(|record| record.strategy.clone())
                 .unwrap_or_default(),
-            key_points,
+            key_points: key_points.clone(),
             completed: today_record.is_some_and(|record| record.completed),
-            mode,
-            unit: item.default_unit.clone(),
-            converter_value: String::new(),
-            bar_weight: format!("{}", item.bar_weight),
-            body_weight,
-            sync_defaults: false,
-            chart: None,
-            saving: false,
-            error: None,
-            confirm_delete: false,
-        }
-    }
-
-    fn total(&self, fallback_body_weight: Option<f64>) -> Option<f64>
-    {
-        let raw = self.converter_value.trim().parse::<f64>().ok()?;
-        let raw_kg = if self.unit == "lb" { raw * 0.4536 } else { raw };
-        match self.mode.as_str()
-        {
-            "bar" => self
-                .bar_weight
-                .trim()
-                .parse::<f64>()
-                .ok()
-                .map(|bar| bar + raw_kg * 2.0),
-            "std" => Some(raw_kg),
-            "support" =>
-            {
-                let body = self
-                    .body_weight
-                    .trim()
-                    .parse::<f64>()
-                    .ok()
-                    .or(fallback_body_weight)
-                    .unwrap_or(70.0);
-                Some((body - raw_kg).max(0.0))
-            },
-            _ => None,
+            ..Default::default()
         }
     }
 }
@@ -151,7 +99,7 @@ impl State
 #[derive(Debug, Clone)]
 pub enum Message
 {
-    Weight(String),
+    Load(crate::weight::Change),
     Sets(String),
     Reps(String),
     Rest(String),
@@ -159,32 +107,47 @@ pub enum Message
     Strategy(String),
     KeyPoints(String),
     Completed(bool),
-    Mode(String),
-    Unit(String),
-    ConverterValue(String),
-    BarWeight(String),
-    BodyWeight(String),
     SyncDefaults(bool),
-    FillWeight,
     Save,
     Saved(Result<serde_json::Value, crate::api::ApiError>),
     Delete,
     DeleteConfirm,
     DeleteCancel,
     Deleted(Result<serde_json::Value, crate::api::ApiError>),
-    ChartLoaded(Result<crate::model::ExerciseStats, crate::api::ApiError>),
-    ConfigSaved(Result<serde_json::Value, crate::api::ApiError>),
+    ConfigSaved(i64, Result<serde_json::Value, crate::api::ApiError>),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
     let text = crate::copy::record::text(app.lang);
+    if app.record.saving && !matches!(message, Message::Saved(_) | Message::Deleted(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
-        Message::Weight(value) =>
+        Message::Load(change) =>
         {
-            app.record.weight = value;
-            iced::Task::none()
+            let config_changed = matches!(
+                change,
+                crate::weight::Change::Mode(_)
+                    | crate::weight::Change::Unit(_)
+                    | crate::weight::Change::Bar(_)
+            );
+            app.record.load.update(change);
+            if config_changed && app.record.config_saving
+            {
+                app.record.config_changed = true;
+                iced::Task::none()
+            }
+            else if config_changed
+            {
+                save_config(app)
+            }
+            else
+            {
+                iced::Task::none()
+            }
         },
         Message::Sets(value) =>
         {
@@ -221,81 +184,28 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.record.completed = value;
             iced::Task::none()
         },
-        Message::Mode(value) =>
-        {
-            app.record.mode = value;
-            save_config(app)
-        },
-        Message::Unit(value) =>
-        {
-            app.record.unit = value;
-            save_config(app)
-        },
-        Message::ConverterValue(value) =>
-        {
-            app.record.converter_value = value;
-            iced::Task::none()
-        },
-        Message::BarWeight(value) =>
-        {
-            app.record.bar_weight = value;
-            save_config(app)
-        },
-        Message::BodyWeight(value) =>
-        {
-            app.record.body_weight = value;
-            iced::Task::none()
-        },
         Message::SyncDefaults(value) =>
         {
             app.record.sync_defaults = value;
             iced::Task::none()
         },
-        Message::FillWeight =>
-        {
-            let body_weight = app.user.as_ref().and_then(|user| user.body_weight);
-            match app.record.total(body_weight)
-            {
-                Some(total) =>
-                {
-                    app.record.weight = format!("{total:.1}");
-                    app.record.error = None;
-                },
-                None =>
-                {
-                    app.record.error = Some(
-                        if app.record.mode == "support" && body_weight.is_none()
-                        {
-                            text.support_needs_body_weight.to_string()
-                        }
-                        else
-                        {
-                            text.invalid_weight.to_string()
-                        },
-                    );
-                },
-            }
-            iced::Task::none()
-        },
+        Message::Save | Message::Delete if app.record.config_saving => iced::Task::none(),
         Message::Save =>
         {
-            let weight = app.record.weight.trim().parse::<f64>();
+            let load = &app.record.load;
+            let Some(weight) = load.actual.filter(|_| load.valid())
+            else
+            {
+                app.record.error = Some(text.invalid_weight.into());
+                return iced::Task::none();
+            };
             let sets = app.record.sets.trim().parse::<i64>();
             let reps = app.record.reps.trim().parse::<i64>();
             let rest = app.record.rest.trim().parse::<i64>();
-            let (Ok(weight), Ok(sets), Ok(reps), Ok(rest)) = (weight, sets, reps, rest)
+            let (Ok(sets), Ok(reps), Ok(rest)) = (sets, reps, rest)
             else
             {
-                app.record.error = Some(
-                    if app.record.weight.trim().parse::<f64>().is_err()
-                    {
-                        text.invalid_weight.to_string()
-                    }
-                    else
-                    {
-                        text.invalid_sets.to_string()
-                    },
-                );
+                app.record.error = Some(text.invalid_sets.into());
                 return iced::Task::none();
             };
             if weight < 0.0 || sets < 0 || reps < 0 || rest < 0
@@ -303,7 +213,6 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 app.record.error = Some(text.invalid_sets.to_string());
                 return iced::Task::none();
             }
-            let bar_weight = app.record.bar_weight.trim().parse::<f64>().unwrap_or(0.0);
             let input = crate::model::RecordInput {
                 weight,
                 sets,
@@ -313,9 +222,9 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 strategy: app.record.strategy.clone(),
                 key_points: app.record.key_points.clone(),
                 completed: app.record.completed,
-                mode: app.record.mode.clone(),
-                bar_weight,
-                unit: app.record.unit.clone(),
+                mode: load.mode.clone(),
+                bar_weight: load.bar,
+                unit: load.unit.clone(),
                 sync_defaults: app.record.sync_defaults,
             };
             let api = app.api.clone();
@@ -352,12 +261,12 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Delete =>
         {
-            let Some(last) = &app.record.last
+            let Some(id) = app.record.record_id
             else
             {
                 return iced::Task::none();
             };
-            let id = last.id;
+            app.record.saving = true;
             let api = app.api.clone();
             iced::Task::perform(async move { api.record_delete(id).await }, |result| {
                 crate::app::Message::Record(Message::Deleted(result))
@@ -373,97 +282,115 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.record.confirm_delete = false;
             iced::Task::none()
         },
-        Message::ChartLoaded(result) => match result
+        Message::ConfigSaved(id, _) if app.record.item_id != id => iced::Task::none(),
+        Message::ConfigSaved(_, result) =>
         {
-            Ok(stats) =>
+            app.record.config_saving = false;
+            if std::mem::take(&mut app.record.config_changed)
             {
-                app.record.chart = Some(stats.records);
-                iced::Task::none()
-            },
-            Err(_) => iced::Task::none(),
-        },
-        Message::ConfigSaved(result) => match result
-        {
-            Ok(_) => iced::Task::none(),
-            Err(error) => match error
+                return save_config(app);
+            }
+            match result
             {
-                crate::api::ApiError::Unauthorized => crate::app::report_error(app, error),
-                other =>
+                Ok(_) => iced::Task::none(),
+                Err(error @ crate::api::ApiError::Unauthorized) =>
+                {
+                    crate::app::report_error(app, error)
+                },
+                Err(other) =>
                 {
                     app.record.error = Some(other.to_string());
                     iced::Task::none()
                 },
-            },
+            }
         },
-        Message::Deleted(result) => match result
+        Message::Deleted(result) =>
         {
-            Ok(_) =>
+            app.record.saving = false;
+            match result
             {
-                app.record.confirm_delete = false;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                refresh_training(app)
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(_) =>
+                {
+                    app.record.confirm_delete = false;
+                    app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                    refresh_training(app)
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
     }
+}
+
+#[cfg(test)]
+#[test]
+fn draft_overrides_plan_but_is_not_the_reference()
+{
+    let mut item: crate::model::TodayItem = serde_json::from_value(serde_json::json!({
+        "id": 2, "exercise_id": 11, "exercise_name": "press", "body_part": "chest",
+        "plan_sets": 5, "plan_weight": 75.0, "default_mode": "bar", "bar_weight": 20.0,
+        "default_unit": "kg", "default_key_points": "default",
+        "previous_completed": {
+            "id": 91, "record_date": "2026-06-01", "weight": 70.0,
+            "sets": 3, "reps": 8, "rest": 90, "completed": true, "mode": "bar",
+            "feeling": "past", "strategy": "past", "key_points": "previous"
+        },
+        "last_record": {
+            "id": 94, "record_date": "2026-06-03", "weight": 72.25,
+            "sets": 2, "reps": 6, "rest": 60, "completed": false, "mode": "bar",
+            "feeling": "today", "strategy": "new", "key_points": "current"
+        }
+    }))
+    .unwrap();
+    let draft = State::from_item("2026-06-03", 5, &item, None);
+    assert_eq!(draft.last.unwrap().id, 91);
+    assert_eq!(draft.record_id, Some(94));
+    assert_eq!(draft.load.actual, Some(72.25));
+    assert_eq!(
+        (
+            draft.sets.as_str(),
+            draft.reps.as_str(),
+            draft.rest.as_str()
+        ),
+        ("2", "6", "60")
+    );
+    assert_eq!(draft.key_points, "current");
+    assert_eq!(draft.strategy, "new");
+    item.last_record = None;
+    let new = State::from_item("2026-06-03", 5, &item, None);
+    assert_eq!(new.record_id, None);
+    assert_eq!(new.load.observed, "27.5");
+    assert_eq!(
+        (new.sets.as_str(), new.reps.as_str(), new.rest.as_str()),
+        ("5", "8", "90")
+    );
+    assert!(new.feeling.is_empty() && new.strategy.is_empty() && !new.completed);
+    assert_eq!(new.key_points, "previous");
+    item.previous_completed = None;
+    let first = State::from_item("2026-06-03", 5, &item, None);
+    assert!(first.last.is_none() && first.rest.is_empty());
+    assert_eq!(first.key_points, "default");
 }
 
 fn refresh_training(app: &mut crate::app::App) -> iced::Task<crate::app::Message>
 {
     app.history.calendar = None;
-    app.route = crate::app::Nav::Home(crate::app::Tab::Today);
-    iced::Task::batch([
-        crate::pages::today::update(app, crate::pages::today::Message::Refresh),
-        crate::pages::library::update(app, crate::pages::library::Message::Refresh),
-    ])
+    app.today.data = None;
+    crate::app::navigate(app, crate::app::Nav::Home(crate::app::Tab::Today))
 }
 
 fn save_config(app: &mut crate::app::App) -> iced::Task<crate::app::Message>
 {
+    app.record.config_saving = true;
+    let item_id = app.record.item_id;
     let api = app.api.clone();
     let id = app.record.exercise_id;
-    let mode = app.record.mode.clone();
-    let bar_weight = app.record.bar_weight.trim().parse::<f64>().unwrap_or(0.0);
-    let unit = app.record.unit.clone();
+    let mode = app.record.load.mode.clone();
+    let bar_weight = app.record.load.bar;
+    let unit = app.record.load.unit.clone();
     iced::Task::perform(
         async move { api.exercise_config(id, &mode, bar_weight, &unit).await },
-        |result| crate::app::Message::Record(Message::ConfigSaved(result)),
+        move |result| crate::app::Message::Record(Message::ConfigSaved(item_id, result)),
     )
-}
-
-fn mode_options(text: &crate::copy::record::Text) -> Vec<String>
-{
-    vec![
-        text.mode_bar.to_string(),
-        text.mode_std.to_string(),
-        text.mode_support.to_string(),
-    ]
-}
-
-fn mode_label(text: &crate::copy::record::Text, mode: &str) -> String
-{
-    match mode
-    {
-        "std" => text.mode_std.to_string(),
-        "support" => text.mode_support.to_string(),
-        _ => text.mode_bar.to_string(),
-    }
-}
-
-fn mode_from_label(text: &crate::copy::record::Text, label: &str) -> String
-{
-    if label == text.mode_std
-    {
-        "std".to_string()
-    }
-    else if label == text.mode_support
-    {
-        "support".to_string()
-    }
-    else
-    {
-        "bar".to_string()
-    }
 }
 
 pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
@@ -473,26 +400,23 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let state = &app.record;
     let mut content = iced::widget::column![].spacing(14);
 
-    let rest = common.rest_time(state.plan_rest);
+    let Some((plan, item)) = app.today.item(state.plan_id, state.item_id)
+    else
+    {
+        return crate::ui::detail_page(
+            app,
+            &state.exercise_name,
+            crate::app::Nav::Home(crate::app::Tab::Today),
+            crate::ui::empty_card(crate::copy::today::text(app.lang).plan_missing, "", None),
+        );
+    };
     let body_weight = app.user.as_ref().and_then(|user| user.body_weight);
-    let observed_plan = state
-        .plan_weight
-        .map(|weight| {
-            common.observed_label(
-                &state.mode,
-                weight,
-                state.bar_weight.trim().parse::<f64>().unwrap_or(20.0),
-                body_weight,
-                &state.unit,
-            )
-        })
-        .unwrap_or_else(|| common.not_set.to_string());
-    let plan_line = format!(
-        "{}  {}  {}",
-        common.sets_reps(state.plan_sets, state.plan_reps),
-        observed_plan,
-        rest
-    );
+    let mut plan_line = common.plan_line(item, body_weight);
+    if item.plan_rest.is_some()
+    {
+        plan_line.push_str(" · ");
+        plan_line.push_str(&common.rest_time(item.plan_rest));
+    }
     let mut target = iced::widget::column![
         iced::widget::row![
             iced::widget::text(text.plan_values)
@@ -511,7 +435,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .color(crate::style::TEXT),
     ]
     .spacing(8);
-    if let Some(points) = state
+    if let Some(points) = item
         .plan_key_points
         .as_deref()
         .filter(|points| !points.trim().is_empty())
@@ -520,14 +444,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     }
     content = content.push(crate::ui::hero_card(target));
 
-    if !state.plan_note.trim().is_empty()
-        || state
-            .item_note
+    if !plan.note.trim().is_empty()
+        || item
+            .plan_note
             .as_deref()
             .is_some_and(|note| !note.trim().is_empty())
     {
         let mut notes = iced::widget::column![].spacing(6);
-        if !state.plan_note.trim().is_empty()
+        if !plan.note.trim().is_empty()
         {
             notes = notes
                 .push(
@@ -536,13 +460,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                         .color(crate::style::SUBTLE),
                 )
                 .push(
-                    iced::widget::text(state.plan_note.as_str())
+                    iced::widget::text(plan.note.as_str())
                         .size(14)
                         .color(crate::style::TEXT),
                 );
         }
-        if let Some(note) = state
-            .item_note
+        if let Some(note) = item
+            .plan_note
             .as_deref()
             .filter(|note| !note.trim().is_empty())
         {
@@ -557,27 +481,40 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         content = content.push(crate::ui::flat_card(notes));
     }
 
+    if let Some(last) = &state.last
+    {
+        content = content.push(crate::ui::flat_card(
+            iced::widget::column![
+                crate::ui::muted(format!("{} · {}", text.last_values, last.record_date)),
+                crate::ui::section_title(common.volume(last.sets, last.reps, last.weight)),
+                crate::ui::muted(common.observed_label(
+                    &last.mode,
+                    last.weight,
+                    item.bar_weight,
+                    body_weight,
+                    &item.default_unit
+                )),
+            ]
+            .extend(crate::ui::notes(
+                &common,
+                &last.feeling,
+                &last.strategy,
+                &last.key_points,
+            ))
+            .spacing(5),
+        ));
+    }
+
     let form = iced::widget::column![
-        crate::ui::section_title(text.actual_values),
-        iced::widget::row![
-            crate::ui::text_field(
-                text.weight_kg,
-                "0.0",
-                &state.weight,
-                |value| crate::app::Message::Record(Message::Weight(value)),
-                crate::keyboard::Kind::Decimal,
-            )
-            .width(iced::Length::Fill),
-            crate::ui::text_field(
-                text.rest_seconds,
-                "90",
-                &state.rest,
-                |value| crate::app::Message::Record(Message::Rest(value)),
-                crate::keyboard::Kind::Integer,
-            )
-            .width(iced::Length::Fill),
-        ]
-        .spacing(10),
+        crate::ui::section_header_with_action(
+            text.actual_values,
+            crate::ui::checkbox_field(common.completed, state.completed, |value| {
+                crate::app::Message::Record(Message::Completed(value))
+            }),
+        ),
+        crate::ui::load::fields(app.lang, &state.load, |change| crate::app::Message::Record(
+            Message::Load(change)
+        )),
         iced::widget::row![
             crate::ui::text_field(
                 common.sets,
@@ -597,10 +534,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .width(iced::Length::Fill),
         ]
         .spacing(10),
-        crate::ui::checkbox_field(common.completed, state.completed, |value| {
-            crate::app::Message::Record(Message::Completed(value))
+        crate::ui::checkbox_field(text.sync_defaults, state.sync_defaults, |value| {
+            crate::app::Message::Record(Message::SyncDefaults(value))
         }),
-        crate::ui::horizontal_divider(),
+        crate::ui::text_field(
+            text.rest_seconds,
+            "90",
+            &state.rest,
+            |value| crate::app::Message::Record(Message::Rest(value)),
+            crate::keyboard::Kind::Integer,
+        ),
         crate::ui::text_field(
             common.feeling,
             text.feeling_hint,
@@ -622,138 +565,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             |value| crate::app::Message::Record(Message::KeyPoints(value)),
             crate::keyboard::Kind::Text,
         ),
-        crate::ui::checkbox_field(text.sync_defaults, state.sync_defaults, |value| {
-            crate::app::Message::Record(Message::SyncDefaults(value))
-        },),
     ]
     .spacing(12);
-    content = content.push(crate::ui::card(form));
+    let mut details = iced::widget::column![crate::ui::card(form)].spacing(14);
 
-    let mut details = iced::widget::column![].spacing(14);
-    let total = state.total(body_weight);
-    let total_text = total
-        .map(|value| format!("{value:.1} {}", common.kg))
-        .unwrap_or_else(|| common.not_set.to_string());
-    let mode_pick = crate::ui::pick_field(
-        text.mode,
-        mode_options(&text),
-        Some(mode_label(&text, &state.mode)),
-        move |label| crate::app::Message::Record(Message::Mode(mode_from_label(&text, &label))),
-    );
-    let unit_pick = crate::ui::pick_field(
-        text.unit,
-        vec!["kg".to_string(), "lb".to_string()],
-        Some(state.unit.clone()),
-        |value| crate::app::Message::Record(Message::Unit(value)),
-    );
-    let mut converter = iced::widget::column![
-        crate::ui::section_title(text.converter),
-        mode_pick,
-        unit_pick,
-        crate::ui::text_field(
-            text.raw_value,
-            "0.0",
-            &state.converter_value,
-            |value| crate::app::Message::Record(Message::ConverterValue(value)),
-            crate::keyboard::Kind::Decimal,
-        ),
-    ]
-    .spacing(10);
-    if state.mode == "bar"
+    if let Some(chart) = crate::pages::stats::inline_chart(app)
     {
-        converter = converter.push(crate::ui::pick_field(
-            text.bar_weight,
-            vec![
-                "20".to_string(),
-                "11.3".to_string(),
-                "10".to_string(),
-                "0".to_string(),
-            ],
-            Some(state.bar_weight.clone()),
-            |value| crate::app::Message::Record(Message::BarWeight(value)),
-        ));
-    }
-    if state.mode == "support"
-    {
-        converter = converter.push(crate::ui::text_field(
-            text.body_weight,
-            "70",
-            &state.body_weight,
-            |value| crate::app::Message::Record(Message::BodyWeight(value)),
-            crate::keyboard::Kind::Decimal,
-        ));
-    }
-    converter = converter
-        .push(crate::ui::inset_card(
-            iced::widget::column![
-                iced::widget::text(text.total)
-                    .size(13)
-                    .color(crate::style::SUBTLE),
-                iced::widget::text(total_text)
-                    .size(18)
-                    .font(crate::style::bold())
-                    .color(crate::style::PRIMARY_LIGHT),
-            ]
-            .align_x(iced::Alignment::Center)
-            .spacing(2)
-            .width(iced::Length::Fill),
-        ))
-        .push(crate::ui::wide_secondary_button(
-            text.fill_weight,
-            crate::app::Message::Record(Message::FillWeight),
-        ));
-    details = details.push(crate::ui::card(converter));
-
-    if let Some(chart) = &state.chart
-        && !chart.is_empty()
-    {
-        details = details.push(crate::ui::card(
-            iced::widget::column![
-                iced::widget::row![
-                    crate::icon::Icon::Chart.draw(20, crate::style::PRIMARY),
-                    crate::ui::section_title(crate::copy::stats::text(app.lang).trend)
-                ]
-                .align_y(iced::Alignment::Center)
-                .spacing(8),
-                crate::pages::stats::chart(app.lang, chart),
-            ]
-            .spacing(8),
-        ));
-    }
-
-    if let Some(last) = &state.last
-    {
-        details = details.push(crate::ui::flat_card(
-            iced::widget::column![
-                iced::widget::text(
-                    if app
-                        .today
-                        .data
-                        .as_ref()
-                        .is_some_and(|today| today.date == last.record_date)
-                    {
-                        common.logged
-                    }
-                    else
-                    {
-                        text.last_values
-                    }
-                )
-                .size(13)
-                .color(crate::style::SUBTLE),
-                iced::widget::text(common.volume(last.sets, last.reps, last.weight))
-                    .size(14)
-                    .font(crate::style::medium())
-                    .color(crate::style::TEXT),
-            ]
-            .extend(crate::ui::notes(
-                &common,
-                &last.feeling,
-                &last.strategy,
-                &last.key_points,
-            ))
-            .spacing(5),
-        ));
+        if app.is_wide()
+        {
+            content = content.push(chart);
+        }
+        else
+        {
+            details = details.push(chart);
+        }
     }
 
     details = details.push(crate::ui::wide_secondary_button(
@@ -761,7 +586,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         crate::app::Message::OpenStats(state.exercise_id, state.exercise_name.clone()),
     ));
 
-    if state.last.is_some()
+    if state.record_id.is_some()
     {
         if state.confirm_delete
         {
@@ -799,7 +624,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         crate::app::Nav::Home(crate::app::Tab::Today),
         crate::ui::split(app, content, details),
         crate::ui::form_action(
-            if state.saving
+            if state.saving || state.config_saving
             {
                 common.saving
             }
@@ -807,7 +632,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             {
                 text.save_record
             },
-            state.saving,
+            state.saving || state.config_saving,
             state.error.as_deref(),
             crate::app::Message::Record(Message::Save),
         ),

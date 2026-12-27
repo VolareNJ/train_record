@@ -15,6 +15,7 @@ pub enum Message
 {
     Refresh,
     Loaded(
+        i64,
         Result<(Vec<crate::model::Template>, Vec<crate::model::Exercise>), crate::api::ApiError>,
     ),
     New,
@@ -45,10 +46,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                     let exercises = api.exercises(None).await?;
                     Ok((templates, exercises))
                 },
-                |result| crate::app::Message::Templates(Message::Loaded(result)),
+                move |result| crate::app::Message::Templates(Message::Loaded(phase_id, result)),
             )
         },
-        Message::Loaded(result) => match result
+        Message::Loaded(id, _) if id != app.templates.phase_id => iced::Task::none(),
+        Message::Loaded(_, result) => match result
         {
             Ok((templates, exercises)) =>
             {
@@ -149,22 +151,13 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::UseTemplate(id) =>
         {
-            if let Some(template) = app.templates.items.iter().find(|item| item.id == id)
-            {
-                app.plans.phase_id = app.templates.phase_id;
-                app.plans.phase_name = app.templates.phase_name.clone();
-                app.plans.plans.clear();
-                app.plans.templates.clear();
-                app.plan_form = crate::pages::plan_form::State::from_template(
-                    app.templates.phase_id,
-                    app.templates.phase_name.clone(),
-                    template,
-                    &app.templates.exercises,
-                    crate::platform::today(),
-                );
-                app.route = crate::app::Nav::PlanForm;
-            }
-            iced::Task::none()
+            app.plans = crate::pages::plans::State {
+                phase_id: app.templates.phase_id,
+                phase_name: app.templates.phase_name.clone(),
+                ..Default::default()
+            };
+            crate::pages::plan_form::start(app, Some(id));
+            crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
         },
     }
 }
@@ -180,10 +173,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .font(crate::style::medium())
             .color(crate::style::PRIMARY_LIGHT),
     );
-    content = content.push(crate::ui::create_button(
-        text.new_template,
-        crate::app::Message::Templates(Message::New),
-    ));
+    let archived = app.phases.archived(app.templates.phase_id);
+    if archived
+    {
+        content = content.push(crate::ui::muted(
+            crate::copy::phase::text(app.lang).archived_hint,
+        ));
+    }
+    else if !app.templates.loading && app.templates.error.is_none()
+    {
+        content = content.push(crate::ui::create_button(
+            text.new_template,
+            crate::app::Message::Templates(Message::New),
+        ));
+    }
     if app.templates.loading
     {
         content = content.push(crate::ui::loading(common.loading));
@@ -238,32 +241,36 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .size(14)
             .color(crate::style::MUTED)
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            crate::ui::action_row([
-                crate::ui::ghost_button(
-                    text.move_up,
-                    crate::app::Message::Templates(Message::MoveUp(template.id)),
-                ),
-                crate::ui::ghost_button(
-                    text.move_down,
-                    crate::app::Message::Templates(Message::MoveDown(template.id)),
-                ),
-            ]),
-            crate::ui::action_row([
-                crate::ui::secondary_button(
-                    text.use_template,
-                    crate::app::Message::Templates(Message::UseTemplate(template.id)),
-                ),
-                crate::ui::secondary_button(
-                    common.edit,
-                    crate::app::Message::Templates(Message::Edit(template.id)),
-                ),
-                crate::ui::danger_outline_button(
-                    common.delete,
-                    crate::app::Message::Templates(Message::Delete(template.id)),
-                ),
-            ]),
         ]
         .spacing(10);
+        if !archived
+        {
+            card = card
+                .push(crate::ui::action_row([
+                    crate::ui::ghost_button(
+                        text.move_up,
+                        crate::app::Message::Templates(Message::MoveUp(template.id)),
+                    ),
+                    crate::ui::ghost_button(
+                        text.move_down,
+                        crate::app::Message::Templates(Message::MoveDown(template.id)),
+                    ),
+                ]))
+                .push(crate::ui::action_row([
+                    crate::ui::secondary_button(
+                        text.use_template,
+                        crate::app::Message::Templates(Message::UseTemplate(template.id)),
+                    ),
+                    crate::ui::secondary_button(
+                        common.edit,
+                        crate::app::Message::Templates(Message::Edit(template.id)),
+                    ),
+                    crate::ui::danger_outline_button(
+                        common.delete,
+                        crate::app::Message::Templates(Message::Delete(template.id)),
+                    ),
+                ]));
+        }
         if app.templates.confirm_delete == Some(template.id)
         {
             card = card.push(
@@ -290,7 +297,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     crate::ui::detail_page(
         app,
         text.title,
-        crate::app::Nav::Home(crate::app::Tab::Training),
+        crate::app::Nav::Home(app.tab),
         content.into(),
     )
 }

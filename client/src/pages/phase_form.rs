@@ -11,18 +11,6 @@ pub struct State
 
 impl State
 {
-    pub fn new() -> Self
-    {
-        Self {
-            id: None,
-            name: String::new(),
-            note: String::new(),
-            start_date: crate::platform::today(),
-            saving: false,
-            error: None,
-        }
-    }
-
     pub fn from_phase(phase: &crate::model::Phase) -> Self
     {
         Self {

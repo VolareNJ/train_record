@@ -32,8 +32,13 @@ pub enum Message
     Prev,
     Next,
     Year(i32),
+    Month(u32),
     Filter(String),
-    Loaded(Result<crate::model::Calendar, crate::api::ApiError>),
+    Loaded(
+        i32,
+        u32,
+        Result<crate::model::Calendar, crate::api::ApiError>,
+    ),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
@@ -47,9 +52,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             let api = app.api.clone();
             let year = app.history.year;
             let month = app.history.month;
-            iced::Task::perform(async move { api.calendar(year, month).await }, |result| {
-                crate::app::Message::History(Message::Loaded(result))
-            })
+            iced::Task::perform(
+                async move { api.calendar(year, month).await },
+                move |result| crate::app::Message::History(Message::Loaded(year, month, result)),
+            )
         },
         Message::Prev =>
         {
@@ -75,9 +81,15 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.history.calendar = None;
             update(app, Message::Refresh)
         },
+        Message::Month(month) =>
+        {
+            app.history.month = month;
+            app.history.calendar = None;
+            update(app, Message::Refresh)
+        },
         Message::Filter(value) =>
         {
-            let text = crate::copy::history::text(app.lang);
+            let text = crate::copy::plan::text(app.lang);
             app.history.exercise_filter = if value == text.all_parts
             {
                 None
@@ -88,7 +100,12 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             };
             iced::Task::none()
         },
-        Message::Loaded(result) => match result
+        Message::Loaded(year, month, _)
+            if (year, month) != (app.history.year, app.history.month) =>
+        {
+            iced::Task::none()
+        },
+        Message::Loaded(_, _, result) => match result
         {
             Ok(calendar) =>
             {
@@ -121,17 +138,22 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let mut content = iced::widget::column![].spacing(14);
 
     let current_year = app.history.year;
-    let years: [i32; 7] =
-        std::array::from_fn(|index| current_year.saturating_add(index as i32 - 5));
-    let year_pick = iced::widget::pick_list(years, Some(current_year), |year| {
-        crate::app::Message::History(Message::Year(year))
-    })
-    .width(112)
-    .padding([12, 12])
-    .text_size(15)
-    .font(crate::style::regular())
-    .style(crate::style::pick_list)
-    .menu_style(crate::style::pick_menu);
+    if app
+        .history
+        .calendar
+        .as_ref()
+        .is_some_and(|calendar| calendar.training_years.is_empty())
+    {
+        return crate::ui::welcome(
+            app,
+            text.empty,
+            "",
+            crate::ui::primary_button(
+                crate::copy::settings::text(app.lang).workout,
+                crate::app::Message::Tab(crate::app::Tab::Today),
+            ),
+        );
+    }
     let mut month = iced::widget::column![crate::ui::calendar::header(
         app.lang,
         current_year,
@@ -155,14 +177,19 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         ));
     }
     content = content.push(crate::ui::card(
-        month.push(crate::ui::horizontal_divider()).push(
-            iced::widget::row![
-                crate::ui::muted(text.year),
-                iced::widget::space().width(iced::Length::Fill),
-                year_pick,
-            ]
-            .align_y(iced::Alignment::Center),
-        ),
+        month
+            .push(crate::ui::horizontal_divider())
+            .push(crate::ui::calendar::period(
+                app.lang,
+                current_year,
+                app.history.month,
+                app.history
+                    .calendar
+                    .iter()
+                    .flat_map(|cal| cal.training_years.iter().copied()),
+                |year| crate::app::Message::History(Message::Year(year)),
+                |month| crate::app::Message::History(Message::Month(month)),
+            )),
     ));
 
     if app.history.loading
@@ -234,31 +261,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 
     let calendar = content;
     let mut content = iced::widget::column![].spacing(14);
-    let mut parts = app
-        .library
-        .items
-        .iter()
-        .map(|exercise| exercise.body_part.as_str())
-        .collect::<Vec<_>>();
-    parts.sort_by_key(|part| crate::weight::part_rank(part));
-    parts.dedup();
-    let mut options = vec![text.all_parts.to_string()];
-    options.extend(
-        parts
-            .iter()
-            .map(|part| crate::i18n::part_label(app.lang, part)),
-    );
-    let selected = app
-        .history
-        .exercise_filter
-        .as_deref()
-        .map(|part| crate::i18n::part_label(app.lang, part))
-        .unwrap_or_else(|| text.all_parts.to_string());
     content = content.push(crate::ui::section_title(text.by_exercise));
-    content = content.push(crate::ui::pick_field(
-        text.filter,
-        options,
-        Some(selected),
+    content = content.push(crate::ui::exercises::filter(
+        app.lang,
+        &app.library.items,
+        app.history.exercise_filter.as_deref(),
         |value| crate::app::Message::History(Message::Filter(value)),
     ));
     if app.library.items.is_empty()

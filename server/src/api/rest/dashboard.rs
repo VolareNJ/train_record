@@ -2,6 +2,7 @@
 pub struct DashboardOut
 {
     pub phase_count: i64,
+    pub active_phase_count: i64,
     pub exercise_count: i64,
     pub template_count: i64,
     pub plan_count: i64,
@@ -11,6 +12,7 @@ pub struct DashboardOut
 #[derive(serde::Serialize)]
 pub struct DashboardPhase
 {
+    pub id: i64,
     pub name: String,
     pub days: i64,
 }
@@ -21,11 +23,13 @@ pub async fn dashboard(
 ) -> Result<axum::Json<DashboardOut>, crate::api::rest::ApiError>
 {
     let pool = state.pool.read().await.clone();
-    let phase_count = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM phases WHERE user_id = ?")
-        .bind(user.id)
-        .fetch_one(&pool)
-        .await
-        .map_err(crate::api::rest::ApiError::Database)?;
+    let (phase_count, active_phase_count) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE archived = 0) FROM phases WHERE user_id = ?",
+    )
+    .bind(user.id)
+    .fetch_one(&pool)
+    .await
+    .map_err(crate::api::rest::ApiError::Database)?;
     let exercise_count =
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM exercises WHERE user_id = ?")
             .bind(user.id)
@@ -72,6 +76,7 @@ pub async fn dashboard(
                 None => 0,
             };
             Some(DashboardPhase {
+                id: phase.id,
                 name: phase.name,
                 days,
             })
@@ -80,6 +85,7 @@ pub async fn dashboard(
     };
     Ok(axum::Json(DashboardOut {
         phase_count,
+        active_phase_count,
         exercise_count,
         template_count,
         plan_count,

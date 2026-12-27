@@ -84,9 +84,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 app.api = crate::api::Api::new(crate::platform::base_url(), Some(response.token));
                 app.login = State::new();
                 app.login.checking = false;
-                app.route = crate::app::Nav::Home(crate::app::Tab::Today);
-                app.tab = crate::app::Tab::Today;
-                crate::app::load_home(app)
+                crate::app::navigate(app, crate::app::Nav::Home(crate::app::Tab::Dashboard))
             },
             Err(error) =>
             {

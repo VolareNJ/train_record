@@ -222,7 +222,7 @@ async fn template_out(
 ) -> Result<TemplateOut, crate::api::rest::ApiError>
 {
     let items = sqlx::query_as::<_, crate::models::TemplateItem>(
-        "SELECT * FROM template_items WHERE template_id = ? ORDER BY sort_order",
+        "SELECT * FROM template_items WHERE template_id = ? ORDER BY sort_order, id",
     )
     .bind(t.id)
     .fetch_all(pool)
@@ -268,7 +268,7 @@ async fn plan_out(
 ) -> Result<PlanOut, crate::api::rest::ApiError>
 {
     let items = sqlx::query_as::<_, crate::models::PlanItem>(
-        "SELECT * FROM plan_items WHERE plan_id = ? ORDER BY sort_order",
+        "SELECT * FROM plan_items WHERE plan_id = ? ORDER BY sort_order, id",
     )
     .bind(p.id)
     .fetch_all(pool)
@@ -421,6 +421,7 @@ pub(crate) async fn template_sort_impl(
 ) -> Result<(), crate::api::rest::ApiError>
 {
     let phase_id = template_phase(pool, user_id, template_id).await?;
+    verify_phase(pool, user_id, phase_id).await?;
     let siblings = sqlx::query_as::<_, crate::models::Template>(
         "SELECT * FROM templates WHERE phase_id = ? ORDER BY sort_order, id",
     )
@@ -660,6 +661,17 @@ pub(crate) async fn template_update_impl(
         .await
         .map_err(crate::api::rest::ApiError::Database)?;
 
+    let presets = sqlx::query_as::<_, (i64, Option<i64>, Option<i64>)>(
+        "SELECT i.exercise_id, i.plan_sets, i.plan_reps FROM template_items i
+         JOIN exercises e ON e.id = i.exercise_id
+         WHERE i.template_id = ? AND e.user_id = ?",
+    )
+    .bind(template_id)
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(crate::api::rest::ApiError::Database)?;
+
     // 先删后插
     sqlx::query("DELETE FROM template_items WHERE template_id = ?")
         .bind(template_id)
@@ -669,12 +681,16 @@ pub(crate) async fn template_update_impl(
 
     for (idx, item) in req.items.iter().enumerate()
     {
+        let preset = presets.iter().find(|(id, _, _)| *id == item.exercise_id);
         sqlx::query(
-            "INSERT INTO template_items (template_id, exercise_id, sort_order) VALUES (?, ?, ?)",
+            "INSERT INTO template_items (template_id, exercise_id, sort_order, plan_sets, plan_reps)
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(template_id)
         .bind(item.exercise_id)
         .bind(idx as i64)
+        .bind(preset.and_then(|p| p.1))
+        .bind(preset.and_then(|p| p.2))
         .execute(&mut *tx)
         .await
         .map_err(crate::api::rest::ApiError::Database)?;
@@ -684,13 +700,7 @@ pub(crate) async fn template_update_impl(
         .await
         .map_err(crate::api::rest::ApiError::Database)?;
 
-    let template =
-        sqlx::query_as::<_, crate::models::Template>("SELECT * FROM templates WHERE id = ?")
-            .bind(template_id)
-            .fetch_one(pool)
-            .await
-            .map_err(crate::api::rest::ApiError::Database)?;
-
+    let template = verify_template(pool, user_id, template_id).await?;
     template_out(pool, &template, user_id).await
 }
 
@@ -722,7 +732,8 @@ pub(crate) async fn template_delete_impl(
 ) -> Result<(), crate::api::rest::ApiError>
 {
     // 归属验证
-    verify_template(pool, user_id, template_id).await?;
+    let template = verify_template(pool, user_id, template_id).await?;
+    verify_phase(pool, user_id, template.phase_id).await?;
 
     let mut tx = pool
         .begin()
@@ -873,14 +884,21 @@ pub(crate) async fn plan_create_impl(
 
     let plan_id = sqlx::query_scalar::<_, i64>(
         "INSERT INTO plans (phase_id, date, note) VALUES (?, ?, ?)
+        ON CONFLICT (phase_id, date) DO NOTHING
         RETURNING id",
     )
     .bind(phase_id)
     .bind(&req.date)
     .bind(&req.note)
-    .fetch_one(&mut *tx)
+    .fetch_optional(&mut *tx)
     .await
-    .map_err(crate::api::rest::ApiError::Database)?;
+    .map_err(crate::api::rest::ApiError::Database)?
+    .ok_or_else(|| {
+        crate::api::rest::ApiError::Validation(format!(
+            "该日期 {} 已有计划，不能重复创建",
+            req.date
+        ))
+    })?;
 
     for (idx, item) in req.items.iter().enumerate()
     {
@@ -1151,18 +1169,64 @@ pub(crate) async fn plan_item_move_impl(
     let plan = verify_plan(pool, user_id, plan_id).await?;
     verify_phase(pool, user_id, plan.phase_id).await?;
 
-    let siblings = sqlx::query_as::<_, crate::models::PlanItem>(
-        "SELECT * FROM plan_items WHERE plan_id = ? ORDER BY sort_order, id",
-    )
-    .bind(plan_id)
-    .fetch_all(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
-    let Some(index) = siblings.iter().position(|item| item.id == item_id)
+    move_item(pool, ItemParent::Plan(plan_id), item_id, dir).await?;
+    plan_out(pool, &plan, user_id).await
+}
+
+pub async fn template_item_move(
+    axum::extract::State(state): axum::extract::State<crate::AppState>,
+    crate::api::rest::auth::ApiAuthUser(user): crate::api::rest::auth::ApiAuthUser,
+    axum::extract::Path((id, item_id)): axum::extract::Path<(i64, i64)>,
+    axum::extract::Query(query): axum::extract::Query<SortQuery>,
+) -> Result<axum::Json<TemplateOut>, crate::api::rest::ApiError>
+{
+    let pool = state.pool.read().await.clone();
+    let template = verify_template(&pool, user.id, id).await?;
+    verify_phase(&pool, user.id, template.phase_id).await?;
+    move_item(&pool, ItemParent::Template(id), item_id, &query.dir).await?;
+    Ok(axum::Json(template_out(&pool, &template, user.id).await?))
+}
+
+enum ItemParent
+{
+    Template(i64),
+    Plan(i64),
+}
+
+async fn move_item(
+    pool: &sqlx::SqlitePool,
+    parent: ItemParent,
+    item_id: i64,
+    dir: &str,
+) -> Result<(), crate::api::rest::ApiError>
+{
+    let (id, select, update) = match parent
+    {
+        ItemParent::Template(id) => (
+            id,
+            "SELECT id FROM template_items WHERE template_id = ? ORDER BY sort_order, id",
+            "UPDATE template_items SET sort_order = ? WHERE id = ? AND template_id = ?",
+        ),
+        ItemParent::Plan(id) => (
+            id,
+            "SELECT id FROM plan_items WHERE plan_id = ? ORDER BY sort_order, id",
+            "UPDATE plan_items SET sort_order = ? WHERE id = ? AND plan_id = ?",
+        ),
+    };
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?;
+    let mut siblings = sqlx::query_scalar::<_, i64>(select)
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?;
+    let Some(index) = siblings.iter().position(|item| *item == item_id)
     else
     {
         return Err(crate::api::rest::ApiError::NotFound(
-            "计划项不存在".to_string(),
+            "动作项不存在".to_string(),
         ));
     };
     let target = match dir
@@ -1183,40 +1247,21 @@ pub(crate) async fn plan_item_move_impl(
 
     if let Some(target) = target
     {
-        let mut tx = pool
-            .begin()
-            .await
-            .map_err(crate::api::rest::ApiError::Database)?;
-        for (i, item) in siblings.iter().enumerate()
+        siblings.swap(index, target);
+        for (i, item) in siblings.into_iter().enumerate()
         {
-            sqlx::query("UPDATE plan_items SET sort_order = ? WHERE id = ?")
+            sqlx::query(update)
                 .bind((i + 1) as i64)
-                .bind(item.id)
+                .bind(item)
+                .bind(id)
                 .execute(&mut *tx)
                 .await
                 .map_err(crate::api::rest::ApiError::Database)?;
         }
-        let (a, b) = (&siblings[index], &siblings[target]);
-        for (item, order) in [(a, target + 1), (b, index + 1)]
-        {
-            sqlx::query("UPDATE plan_items SET sort_order = ? WHERE id = ?")
-                .bind(order as i64)
-                .bind(item.id)
-                .execute(&mut *tx)
-                .await
-                .map_err(crate::api::rest::ApiError::Database)?;
-        }
-        tx.commit()
-            .await
-            .map_err(crate::api::rest::ApiError::Database)?;
     }
-
-    let updated = sqlx::query_as::<_, crate::models::Plan>("SELECT * FROM plans WHERE id = ?")
-        .bind(plan_id)
-        .fetch_one(pool)
+    tx.commit()
         .await
-        .map_err(crate::api::rest::ApiError::Database)?;
-    plan_out(pool, &updated, user_id).await
+        .map_err(crate::api::rest::ApiError::Database)
 }
 
 // ============================================================
@@ -1246,7 +1291,8 @@ pub(crate) async fn plan_delete_impl(
     plan_id: i64,
 ) -> Result<(), crate::api::rest::ApiError>
 {
-    verify_plan(pool, user_id, plan_id).await?;
+    let plan = verify_plan(pool, user_id, plan_id).await?;
+    verify_phase(pool, user_id, plan.phase_id).await?;
 
     let mut tx = pool
         .begin()

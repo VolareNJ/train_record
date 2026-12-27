@@ -104,6 +104,9 @@ pub enum ApiError
     Other(String),
 }
 
+#[cfg(test)]
+mod workflow_tests;
+
 impl axum::response::IntoResponse for ApiError
 {
     fn into_response(self) -> axum::response::Response
@@ -221,6 +224,10 @@ pub fn router() -> axum::Router<crate::AppState>
         .route(
             "/api/v1/templates/{id}/sort",
             axum::routing::post(plans::template_sort),
+        )
+        .route(
+            "/api/v1/templates/{id}/items/{item_id}/move",
+            axum::routing::post(plans::template_item_move),
         )
         .route(
             "/api/v1/phases/{phase_id}/plans",

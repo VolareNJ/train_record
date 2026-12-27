@@ -5,7 +5,7 @@ pub enum Tab
     Training,
     History,
     Library,
-    Settings,
+    Dashboard,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -14,12 +14,14 @@ pub enum Nav
     Login,
     Home(Tab),
     Record,
+    ExerciseDetail,
     ExerciseForm,
     ExerciseStats,
     PhaseForm,
     Templates,
     TemplateForm,
     Plans,
+    NewPlan,
     PlanForm,
     Day,
     AdminUsers,
@@ -93,6 +95,20 @@ pub struct App
 
 impl App
 {
+    fn submitting(&self) -> bool
+    {
+        match self.route
+        {
+            Nav::Record => self.record.saving || self.record.config_saving,
+            Nav::ExerciseForm => self.exercise_form.saving,
+            Nav::NewPlan | Nav::PlanForm => self.plan_form.saving || self.plans.deleting,
+            Nav::Plans => self.plans.deleting,
+            Nav::TemplateForm => self.template_form.saving,
+            Nav::PhaseForm => self.phase_form.saving,
+            _ => false,
+        }
+    }
+
     pub fn is_compact(&self) -> bool
     {
         self.window_size.width < 540.0
@@ -147,7 +163,7 @@ pub fn boot() -> (App, iced::Task<Message>)
         window_size: iced::Size::new(390.0, 844.0),
         api,
         route: Nav::Login,
-        tab: Tab::Today,
+        tab: Tab::Dashboard,
         toast: None,
         user: None,
         login: crate::pages::login::State::new(),
@@ -182,6 +198,12 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
     }
     else
     {
+        app.library.confirm_delete = None;
+        app.record.confirm_delete = false;
+        app.exercise_form.confirm_delete = false;
+        app.plans.confirm_delete = None;
+        app.templates.confirm_delete = None;
+        app.phases.confirm_archive = None;
         #[cfg(target_arch = "wasm32")]
         crate::keyboard::clear_input();
         iced::Task::batch([
@@ -196,6 +218,14 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
 
 fn dispatch(app: &mut App, message: Message) -> iced::Task<Message>
 {
+    if app.submitting()
+        && matches!(
+            message,
+            Message::Tab(_) | Message::Nav(_) | Message::OpenStats(..)
+        )
+    {
+        return iced::Task::none();
+    }
     if !matches!(message, Message::WindowResized(_))
     {
         app.toast = None;
@@ -235,24 +265,22 @@ fn dispatch(app: &mut App, message: Message) -> iced::Task<Message>
         Message::OpenRecord(plan_id, item_id) => open_record(app, plan_id, item_id),
         Message::OpenPlans(phase_id, phase_name) =>
         {
-            app.plans.phase_id = phase_id;
-            app.plans.phase_name = phase_name;
-            app.plans.plans.clear();
-            app.plans.templates.clear();
-            app.route = Nav::Plans;
-            crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
+            app.plans = crate::pages::plans::State {
+                phase_id,
+                phase_name,
+                ..Default::default()
+            };
+            navigate(app, Nav::Plans)
         },
         Message::OpenNewPlan(phase_id, phase_name) =>
         {
-            app.plan_form = crate::pages::plan_form::State::new(
+            app.plans = crate::pages::plans::State {
                 phase_id,
                 phase_name,
-                &app.library.items,
-                crate::platform::today(),
-            );
-            app.plan_form.return_home = true;
-            app.route = Nav::PlanForm;
-            iced::Task::none()
+                ..Default::default()
+            };
+            crate::pages::plan_form::start(app, None);
+            crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
         },
         Message::OpenDay(date) => open_day(app, date),
         Message::OpenStats(id, name) => open_stats(app, id, name),
@@ -293,9 +321,7 @@ fn on_boot_checked(
         Ok(user) =>
         {
             app.user = Some(user);
-            app.route = Nav::Home(Tab::Today);
-            app.tab = Tab::Today;
-            load_home(app)
+            navigate(app, Nav::Home(Tab::Dashboard))
         },
         Err(error) =>
         {
@@ -330,58 +356,34 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
         {
             app.route = Nav::Home(tab);
             app.tab = tab;
-            let mut tasks = Vec::new();
             match tab
             {
+                Tab::Dashboard =>
+                {
+                    app.settings.sync(&app.user);
+                    app.settings.confirm_logout = false;
+                    app.settings.error = None;
+                    crate::pages::settings::update(app, crate::pages::settings::Message::Dashboard)
+                },
                 Tab::Today =>
                 {
-                    if app.today.data.is_none()
-                    {
-                        tasks.push(crate::pages::today::update(
-                            app,
-                            crate::pages::today::Message::Refresh,
-                        ));
-                    }
+                    crate::pages::today::update(app, crate::pages::today::Message::Refresh)
                 },
                 Tab::Training =>
                 {
-                    tasks.push(crate::pages::phases::update(
-                        app,
-                        crate::pages::phases::Message::Refresh,
-                    ));
+                    crate::pages::phases::update(app, crate::pages::phases::Message::Refresh)
                 },
-                Tab::History =>
-                {
-                    if app.history.calendar.is_none()
-                    {
-                        tasks.push(crate::pages::history::update(
-                            app,
-                            crate::pages::history::Message::Refresh,
-                        ));
-                    }
-                },
+                Tab::History => iced::Task::batch([
+                    crate::pages::history::update(app, crate::pages::history::Message::Refresh),
+                    crate::pages::library::update(app, crate::pages::library::Message::Refresh),
+                ]),
                 Tab::Library =>
                 {
-                    if app.library.items.is_empty()
-                    {
-                        tasks.push(crate::pages::library::update(
-                            app,
-                            crate::pages::library::Message::Refresh,
-                        ));
-                    }
-                },
-                Tab::Settings =>
-                {
-                    app.settings.sync(&app.user);
-                    tasks.push(crate::pages::settings::update(
-                        app,
-                        crate::pages::settings::Message::Dashboard,
-                    ));
+                    crate::pages::library::update(app, crate::pages::library::Message::Refresh)
                 },
             }
-            iced::Task::batch(tasks)
         },
-        Nav::Record | Nav::ExerciseForm =>
+        Nav::Record | Nav::ExerciseForm | Nav::ExerciseDetail =>
         {
             app.route = nav;
             iced::Task::none()
@@ -399,7 +401,7 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
             app.route = Nav::Plans;
             crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
         },
-        Nav::PlanForm => iced::Task::none(),
+        Nav::NewPlan | Nav::PlanForm => iced::Task::none(),
         Nav::Day =>
         {
             app.route = Nav::Day;
@@ -418,41 +420,20 @@ pub fn navigate(app: &mut App, nav: Nav) -> iced::Task<Message>
     }
 }
 
-pub fn load_home(app: &mut App) -> iced::Task<Message>
-{
-    let tasks = [
-        crate::pages::today::update(app, crate::pages::today::Message::Refresh),
-        crate::pages::phases::update(app, crate::pages::phases::Message::Refresh),
-        crate::pages::library::update(app, crate::pages::library::Message::Refresh),
-    ];
-    iced::Task::batch(tasks)
-}
-
 pub fn open_record(app: &mut App, plan_id: i64, item_id: i64) -> iced::Task<Message>
 {
-    let item = app
-        .today
-        .data
-        .as_ref()
-        .and_then(|today| today.plan.as_ref())
-        .and_then(|plan| plan.items.iter().find(|item| item.id == item_id));
-    if let Some(item) = item
+    if let Some(today) = &app.today.data
+        && let Some((_, item)) = app.today.item(plan_id, item_id)
     {
-        app.record = crate::pages::record::State::from_item(app, plan_id, item);
-        app.record.plan_note = app
-            .today
-            .data
-            .as_ref()
-            .and_then(|today| today.plan.as_ref())
-            .map(|plan| plan.note.clone())
-            .unwrap_or_default();
+        app.record = crate::pages::record::State::from_item(
+            &today.date,
+            plan_id,
+            item,
+            app.user.as_ref().and_then(|u| u.body_weight),
+        );
         app.route = Nav::Record;
-        let api = app.api.clone();
         let exercise_id = item.exercise_id;
-        iced::Task::perform(
-            async move { api.exercise_stats(exercise_id).await },
-            |result| Message::Record(crate::pages::record::Message::ChartLoaded(result)),
-        )
+        crate::pages::stats::load(app, exercise_id)
     }
     else
     {
@@ -473,9 +454,12 @@ pub fn open_day(app: &mut App, date: String) -> iced::Task<Message>
 
 pub fn open_stats(app: &mut App, id: i64, name: String) -> iced::Task<Message>
 {
-    app.stats = crate::pages::stats::State::new(id, name, app.route);
+    let origin = app.route;
     app.route = Nav::ExerciseStats;
-    crate::pages::stats::update(app, crate::pages::stats::Message::Refresh)
+    let task = crate::pages::stats::load(app, id);
+    app.stats.back = Some(origin);
+    app.stats.name = name;
+    task
 }
 
 pub fn report_error(app: &mut App, error: crate::api::ApiError) -> iced::Task<Message>
@@ -525,7 +509,7 @@ fn sign_out(app: &mut App) -> iced::Task<Message>
     app.user = None;
     reset_data(app);
     app.route = Nav::Login;
-    app.tab = Tab::Today;
+    app.tab = Tab::Dashboard;
     app.login = crate::pages::login::State::new();
     app.login.checking = false;
     crate::platform::clear_token();
@@ -540,13 +524,14 @@ pub fn view(app: &App) -> crate::ui::El<'_>
         Nav::Login => crate::pages::login::view(app),
         Nav::Home(_) => view_home(app),
         Nav::Record => crate::pages::record::view(app),
+        Nav::ExerciseDetail => crate::pages::stats::detail(app),
         Nav::ExerciseForm => crate::pages::exercise_form::view(app),
         Nav::ExerciseStats => crate::pages::stats::view(app),
         Nav::PhaseForm => crate::pages::phase_form::view(app),
         Nav::Templates => crate::pages::templates::view(app),
         Nav::TemplateForm => crate::pages::template_form::view(app),
         Nav::Plans => crate::pages::plans::view(app),
-        Nav::PlanForm => crate::pages::plan_form::view(app),
+        Nav::NewPlan | Nav::PlanForm => crate::pages::plan_form::view(app),
         Nav::Day => crate::pages::day::view(app),
         Nav::AdminUsers => crate::pages::admin::view(app),
         Nav::Backup => crate::pages::backup::view(app),
@@ -566,9 +551,6 @@ fn view_home(app: &App) -> crate::ui::El<'_>
         },
         Tab::History => crate::ui::home_page(app, common.history, crate::pages::history::view(app)),
         Tab::Library => crate::ui::home_page(app, common.library, crate::pages::library::view(app)),
-        Tab::Settings =>
-        {
-            crate::ui::home_page(app, common.settings, crate::pages::settings::view(app))
-        },
+        Tab::Dashboard => crate::ui::home_page(app, common.home, crate::pages::settings::view(app)),
     }
 }

@@ -367,6 +367,13 @@ pub(crate) async fn phase_update(
     .map_err(crate::api::rest::ApiError::Database)?
     .ok_or_else(|| crate::api::rest::ApiError::NotFound("阶段不存在".to_string()))?;
 
+    if old.archived
+    {
+        return Err(crate::api::rest::ApiError::Forbidden(
+            "阶段已归档，不可编辑".into(),
+        ));
+    }
+
     // ② 合并（没传的用旧值）
     let name = req.name.clone().unwrap_or(old.name);
     let note = req.note.clone().unwrap_or(old.note);

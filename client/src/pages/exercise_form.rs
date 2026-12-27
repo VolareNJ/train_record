@@ -22,7 +22,7 @@ impl State
         Self {
             id: None,
             name: String::new(),
-            body_part: String::new(),
+            body_part: crate::copy::library::text(crate::i18n::Lang::Zh).body_parts[1].into(),
             mode: "bar".to_string(),
             bar_weight: "20".to_string(),
             unit: "kg".to_string(),
@@ -42,7 +42,7 @@ impl State
             name: exercise.name.clone(),
             body_part: exercise.body_part.clone(),
             mode: exercise.default_mode.clone(),
-            bar_weight: format!("{:.1}", exercise.bar_weight),
+            bar_weight: exercise.bar_weight.to_string(),
             unit: exercise.default_unit.clone(),
             sets: exercise.default_sets.to_string(),
             reps: exercise.default_reps.to_string(),
@@ -66,7 +66,7 @@ pub enum Message
     Reps(String),
     KeyPoints(String),
     Save,
-    Saved(Result<crate::model::Exercise, crate::api::ApiError>),
+    Saved(Result<(), crate::api::ApiError>),
     Delete,
     DeleteConfirmed(i64),
     DeleteCancel,
@@ -162,7 +162,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                         None => api.exercise_create(&input).await,
                     }
                 },
-                |result| crate::app::Message::ExerciseForm(Message::Saved(result)),
+                |result| crate::app::Message::ExerciseForm(Message::Saved(result.map(drop))),
             )
         },
         Message::Saved(result) => match result
@@ -170,6 +170,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             Ok(_) =>
             {
                 app.exercise_form.saving = false;
+                app.library.filter = None;
                 app.today.data = None;
                 app.route = crate::app::Nav::Home(crate::app::Tab::Library);
                 app.tab = crate::app::Tab::Library;
@@ -212,6 +213,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             Ok(_) =>
             {
                 app.exercise_form.confirm_delete = false;
+                app.library.filter = None;
                 app.route = crate::app::Nav::Home(crate::app::Tab::Library);
                 app.tab = crate::app::Tab::Library;
                 app.toast = Some(crate::copy::common(app.lang).saved.to_string());
@@ -226,8 +228,8 @@ fn mode_options(text: &crate::copy::library::Text) -> Vec<String>
 {
     vec![
         text.mode_bar.to_string(),
-        text.mode_std.to_string(),
         text.mode_support.to_string(),
+        text.mode_std.to_string(),
     ]
 }
 
@@ -308,17 +310,6 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             move |label| crate::app::Message::ExerciseForm(Message::Mode(mode_code(&text, &label))),
         ),
         crate::ui::pick_field(
-            text.bar_weight,
-            vec![
-                "20".to_string(),
-                "11.3".to_string(),
-                "10".to_string(),
-                "0".to_string(),
-            ],
-            Some(state.bar_weight.clone()),
-            |value| crate::app::Message::ExerciseForm(Message::BarWeight(value)),
-        ),
-        crate::ui::pick_field(
             text.default_unit,
             vec![text.unit_kg.to_string(), text.unit_lb.to_string()],
             Some(unit),
@@ -328,37 +319,53 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 ))
             },
         ),
-        iced::widget::row![
-            crate::ui::text_field(
-                text.default_sets,
-                "3",
-                &state.sets,
-                |value| crate::app::Message::ExerciseForm(Message::Sets(value)),
-                crate::keyboard::Kind::Integer,
-            )
-            .width(iced::Length::Fill),
-            crate::ui::text_field(
-                text.default_reps,
-                "8",
-                &state.reps,
-                |value| crate::app::Message::ExerciseForm(Message::Reps(value)),
-                crate::keyboard::Kind::Integer,
-            )
-            .width(iced::Length::Fill),
-        ]
-        .spacing(10),
-        crate::ui::text_field(
+    ]
+    .spacing(10);
+    if state.mode == "bar"
+    {
+        content = content.push(crate::ui::pick_field(
+            text.bar_weight,
+            ["20", "11.3", "10", "0"].map(String::from).into(),
+            Some(state.bar_weight.clone()),
+            |value| crate::app::Message::ExerciseForm(Message::BarWeight(value)),
+        ));
+    }
+    content = content
+        .push(
+            iced::widget::row![
+                crate::ui::text_field(
+                    text.default_sets,
+                    "3",
+                    &state.sets,
+                    |value| crate::app::Message::ExerciseForm(Message::Sets(value)),
+                    crate::keyboard::Kind::Integer,
+                )
+                .width(iced::Length::Fill),
+                crate::ui::text_field(
+                    text.default_reps,
+                    "8",
+                    &state.reps,
+                    |value| crate::app::Message::ExerciseForm(Message::Reps(value)),
+                    crate::keyboard::Kind::Integer,
+                )
+                .width(iced::Length::Fill),
+            ]
+            .spacing(10),
+        )
+        .push(crate::ui::text_field(
             text.key_points,
             text.points_hint,
             &state.key_points,
             |value| crate::app::Message::ExerciseForm(Message::KeyPoints(value)),
             crate::keyboard::Kind::Text,
-        ),
-    ]
-    .spacing(10);
+        ));
 
     if let Some(id) = state.id
     {
+        if let Some(chart) = super::stats::inline_chart(app)
+        {
+            content = content.push(chart);
+        }
         content = content.push(crate::ui::centered(crate::ui::secondary_button(
             text.stats,
             crate::app::Message::OpenStats(id, state.name.clone()),

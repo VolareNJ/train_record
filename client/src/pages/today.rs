@@ -6,6 +6,24 @@ pub struct State
     pub error: Option<String>,
 }
 
+impl State
+{
+    pub fn item(
+        &self,
+        plan_id: i64,
+        item_id: i64,
+    ) -> Option<(&crate::model::TodayPlan, &crate::model::TodayItem)>
+    {
+        let plan = self
+            .data
+            .as_ref()?
+            .plan
+            .as_ref()
+            .filter(|plan| plan.id == plan_id)?;
+        Some((plan, plan.items.iter().find(|item| item.id == item_id)?))
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message
 {
@@ -56,12 +74,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::today::text(app.lang);
     let common = crate::copy::common(app.lang);
-    if app.today.loading && app.today.data.is_none()
+    if app.today.loading
     {
         return crate::ui::loading(common.loading);
     }
     if let Some(error) = &app.today.error
-        && app.today.data.is_none()
     {
         return crate::ui::error_card(
             app.lang,
@@ -93,8 +110,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             text.phase_missing,
             text.phase_missing_hint,
             crate::ui::primary_button(
-                text.manage_phase,
-                crate::app::Message::Tab(crate::app::Tab::Training),
+                crate::copy::phase::text(app.lang).new_phase,
+                crate::app::Message::Phases(crate::pages::phases::Message::New),
             ),
         );
     };
@@ -143,7 +160,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .filter(|item| {
                 item.last_record
                     .as_ref()
-                    .is_some_and(|record| record.completed && record.record_date == today.date)
+                    .is_some_and(|record| record.completed)
             })
             .count();
         summary = summary.push(
@@ -209,32 +226,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         )));
         for item in items
         {
-            let (label, color) = match item
-                .last_record
-                .as_ref()
-                .filter(|record| record.record_date == today.date)
+            let (label, color) = match item.last_record.as_ref()
             {
                 Some(record) if record.completed => (text.trained, crate::style::SUCCESS),
                 Some(_) => (text.draft, crate::style::WARN),
                 None => (text.untrained, crate::style::MUTED),
             };
-            let observed = item
-                .plan_weight
-                .map(|weight| {
-                    common.observed_label(
-                        &item.default_mode,
-                        weight,
-                        item.bar_weight,
-                        app.user.as_ref().and_then(|user| user.body_weight),
-                        &item.default_unit,
-                    )
-                })
-                .unwrap_or_else(|| common.not_set.to_string());
             let plan_line = format!(
-                "{} {}  {}",
+                "{} {}",
                 common.plan,
-                common.sets_reps(item.plan_sets, item.plan_reps),
-                observed
+                common.plan_line(item, app.user.as_ref().and_then(|u| u.body_weight))
             );
             let mut body = iced::widget::column![
                 iced::widget::row![
@@ -255,7 +256,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .color(crate::style::MUTED),
             ]
             .spacing(8);
-            match &item.last_record
+            match item
+                .last_record
+                .as_ref()
+                .filter(|record| record.completed)
+                .or(item.previous_completed.as_ref())
             {
                 Some(record) =>
                 {

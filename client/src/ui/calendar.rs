@@ -20,6 +20,47 @@ pub fn header<'a>(
     .into()
 }
 
+pub fn period<'a>(
+    lang: crate::i18n::Lang,
+    year: i32,
+    month: u32,
+    years: impl Iterator<Item = i32>,
+    select_year: impl Fn(i32) -> crate::app::Message + 'a,
+    select_month: impl Fn(u32) -> crate::app::Message + 'a,
+) -> super::El<'a>
+{
+    let mut years: Vec<_> = years.chain(std::iter::once(year)).collect();
+    years.sort_unstable_by(|a, b| b.cmp(a));
+    years.dedup();
+    let year_pick = iced::widget::pick_list(years, Some(year), select_year)
+        .width(102)
+        .padding([12, 12])
+        .text_size(15)
+        .font(crate::style::regular())
+        .style(crate::style::pick_list)
+        .menu_style(crate::style::pick_menu);
+    let month_pick = iced::widget::pick_list(
+        std::array::from_fn::<_, 12, _>(|i| i as u32 + 1),
+        Some(month),
+        select_month,
+    )
+    .width(78)
+    .padding([12, 10])
+    .text_size(15)
+    .font(crate::style::regular())
+    .style(crate::style::pick_list)
+    .menu_style(crate::style::pick_menu);
+    iced::widget::row![
+        super::muted(crate::copy::history::text(lang).period),
+        iced::widget::space().width(iced::Length::Fill),
+        year_pick,
+        month_pick,
+    ]
+    .spacing(6)
+    .align_y(iced::Alignment::Center)
+    .into()
+}
+
 pub fn month<'a>(
     lang: crate::i18n::Lang,
     year: i32,

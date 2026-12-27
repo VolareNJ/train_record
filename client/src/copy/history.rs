@@ -8,10 +8,9 @@ pub struct Text
     pub no_training: &'static str,
     pub day_title: &'static str,
     pub no_records: &'static str,
-    pub year: &'static str,
+    pub period: &'static str,
+    pub empty: &'static str,
     pub by_exercise: &'static str,
-    pub filter: &'static str,
-    pub all_parts: &'static str,
     pub no_exercises: &'static str,
 }
 
@@ -27,10 +26,9 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_training: "本月还没有训练记录",
             day_title: "当天记录",
             no_records: "这天没有记录",
-            year: "年份",
+            period: "年月",
+            empty: "尚无训练记录",
             by_exercise: "按动作查看",
-            filter: "部位筛选",
-            all_parts: "全部",
             no_exercises: "还没有动作",
         },
         crate::i18n::Lang::En => Text {
@@ -41,10 +39,9 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             no_training: "No training this month",
             day_title: "Day records",
             no_records: "No records on this day",
-            year: "Year",
+            period: "Date",
+            empty: "No workouts yet",
             by_exercise: "By exercise",
-            filter: "Body part",
-            all_parts: "All",
             no_exercises: "No exercises yet",
         },
     }

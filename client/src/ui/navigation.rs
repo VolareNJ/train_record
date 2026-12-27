@@ -87,6 +87,10 @@ pub fn header<'a>(
     {
         header = header.push(crate::icon::mark()).push(title(label, 21));
     }
+    if back.is_some() && app.is_wide()
+    {
+        header = header.push(iced::widget::container(tabs(app)).width(520));
+    }
     header
         .push(language(app))
         .padding([if app.is_wide() { 12 } else { 6 }, app.gutter()])
@@ -101,19 +105,19 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
     let short = app.window_size.height < 460.0;
     let tabs = [
         (
+            common.home,
+            crate::app::Tab::Dashboard,
+            crate::icon::Icon::Today,
+        ),
+        (
             common.today,
             crate::app::Tab::Today,
-            crate::icon::Icon::Today,
+            crate::icon::Icon::Train,
         ),
         (
             common.training,
             crate::app::Tab::Training,
-            crate::icon::Icon::Train,
-        ),
-        (
-            common.history,
-            crate::app::Tab::History,
-            crate::icon::Icon::Calendar,
+            crate::icon::Icon::Chart,
         ),
         (
             common.library,
@@ -121,13 +125,31 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
             crate::icon::Icon::Library,
         ),
         (
-            common.settings,
-            crate::app::Tab::Settings,
-            crate::icon::Icon::Profile,
+            common.history,
+            crate::app::Tab::History,
+            crate::icon::Icon::Calendar,
         ),
     ];
     let items = tabs.into_iter().map(|(label, tab, icon)| {
-        let active = app.tab == tab;
+        let active = match app.route
+        {
+            crate::app::Nav::Record => tab == crate::app::Tab::Today,
+            crate::app::Nav::ExerciseForm | crate::app::Nav::ExerciseDetail =>
+            {
+                tab == crate::app::Tab::Library
+            },
+            crate::app::Nav::ExerciseStats | crate::app::Nav::Day =>
+            {
+                tab == crate::app::Tab::History
+            },
+            crate::app::Nav::Plans
+            | crate::app::Nav::NewPlan
+            | crate::app::Nav::PlanForm
+            | crate::app::Nav::PhaseForm
+            | crate::app::Nav::Templates
+            | crate::app::Nav::TemplateForm => tab == crate::app::Tab::Training,
+            _ => app.tab == tab,
+        };
         let icon = icon.draw(
             if wide { 18 } else { 21 },
             if active

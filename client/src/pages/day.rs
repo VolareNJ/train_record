@@ -11,7 +11,10 @@ pub struct State
 pub enum Message
 {
     Refresh,
-    Loaded(Result<Vec<crate::model::DayRecord>, crate::api::ApiError>),
+    Loaded(
+        String,
+        Result<Vec<crate::model::DayRecord>, crate::api::ApiError>,
+    ),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
@@ -24,11 +27,16 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.day.error = None;
             let api = app.api.clone();
             let date = app.day.date.clone();
-            iced::Task::perform(async move { api.history_day(&date).await }, |result| {
-                crate::app::Message::Day(Message::Loaded(result))
-            })
+            iced::Task::perform(
+                async move {
+                    let result = api.history_day(&date).await;
+                    (date, result)
+                },
+                |(date, result)| crate::app::Message::Day(Message::Loaded(date, result)),
+            )
         },
-        Message::Loaded(result) => match result
+        Message::Loaded(date, _) if date != app.day.date => iced::Task::none(),
+        Message::Loaded(_, result) => match result
         {
             Ok(records) =>
             {
@@ -148,8 +156,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     .size(13)
                     .color(crate::style::MUTED),
                 iced::widget::text(format!(
-                    "1RM {:.1}  {}",
-                    record.one_rm,
+                    "{}  {}",
+                    crate::copy::stats::rm_label(1, record.one_rm),
                     common.rest_time(Some(record.rest))
                 ))
                 .size(13)

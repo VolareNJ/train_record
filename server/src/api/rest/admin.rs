@@ -183,6 +183,7 @@ pub async fn backup_upload(
     let db_path = state.config.database_path.clone();
     let parent = std::path::Path::new(&db_path)
         .parent()
+        .filter(|path| !path.as_os_str().is_empty())
         .map(|path| path.to_string_lossy().into_owned())
         .unwrap_or_else(|| ".".to_string());
     let backup_dir = format!("{parent}/backup");

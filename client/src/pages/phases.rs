@@ -7,6 +7,16 @@ pub struct State
     pub confirm_archive: Option<i64>,
 }
 
+impl State
+{
+    pub fn archived(&self, id: i64) -> bool
+    {
+        self.items
+            .iter()
+            .any(|phase| phase.id == id && phase.archived)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message
 {
@@ -19,7 +29,6 @@ pub enum Message
     Archived(Result<crate::model::Phase, crate::api::ApiError>),
     CancelArchive,
     Templates(i64, String),
-    Plans(i64, String),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
@@ -60,13 +69,17 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::New =>
         {
-            app.phase_form = crate::pages::phase_form::State::new();
+            app.phase_form = crate::pages::phase_form::State::default();
             app.route = crate::app::Nav::PhaseForm;
             iced::Task::none()
         },
         Message::Edit(id) =>
         {
-            if let Some(phase) = app.phases.items.iter().find(|phase| phase.id == id)
+            if let Some(phase) = app
+                .phases
+                .items
+                .iter()
+                .find(|phase| phase.id == id && !phase.archived)
             {
                 app.phase_form = crate::pages::phase_form::State::from_phase(phase);
                 app.route = crate::app::Nav::PhaseForm;
@@ -110,20 +123,13 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Templates(id, name) =>
         {
-            app.templates.phase_id = id;
-            app.templates.phase_name = name;
-            app.templates.items.clear();
+            app.templates = crate::pages::templates::State {
+                phase_id: id,
+                phase_name: name,
+                ..Default::default()
+            };
             app.route = crate::app::Nav::Templates;
             crate::pages::templates::update(app, crate::pages::templates::Message::Refresh)
-        },
-        Message::Plans(id, name) =>
-        {
-            app.plans.phase_id = id;
-            app.plans.phase_name = name;
-            app.plans.plans.clear();
-            app.plans.templates.clear();
-            app.route = crate::app::Nav::Plans;
-            crate::pages::plans::update(app, crate::pages::plans::Message::Refresh)
         },
     }
 }
@@ -201,7 +207,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
                 ),
                 crate::ui::secondary_button(
                     text.plans,
-                    crate::app::Message::Phases(Message::Plans(phase.id, phase.name.clone())),
+                    crate::app::Message::OpenPlans(phase.id, phase.name.clone()),
                 ),
             ];
             if !phase.archived

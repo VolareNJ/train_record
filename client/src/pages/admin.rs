@@ -213,7 +213,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     crate::ui::detail_page(
         app,
         text.title,
-        crate::app::Nav::Home(crate::app::Tab::Settings),
+        crate::app::Nav::Home(crate::app::Tab::Dashboard),
         content.into(),
     )
 }
