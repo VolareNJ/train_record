@@ -2,6 +2,9 @@
 pub struct Text
 {
     pub new_exercise: &'static str,
+    pub search: &'static str,
+    pub clear: &'static str,
+    pub show_more: &'static str,
     pub no_matches: &'static str,
     pub best: &'static str,
     pub last: &'static str,
@@ -40,7 +43,10 @@ pub fn text(lang: crate::i18n::Lang) -> Text
         crate::i18n::Lang::Zh => Text {
             name_hint: "深蹲",
             new_exercise: "新建动作",
-            no_matches: "此部位尚无动作",
+            search: "搜索动作名称",
+            clear: "清空",
+            show_more: "显示更多动作",
+            no_matches: "未找到符合条件的动作",
             best: "最佳 1RM",
             last: "上次训练",
             untrained: "尚未训练",
@@ -72,7 +78,10 @@ pub fn text(lang: crate::i18n::Lang) -> Text
         crate::i18n::Lang::En => Text {
             name_hint: "Squat",
             new_exercise: "New exercise",
-            no_matches: "No exercises for this body part",
+            search: "Search exercises",
+            clear: "Clear",
+            show_more: "Show more exercises",
+            no_matches: "No matching exercises",
             best: "Best 1RM",
             last: "Last trained",
             untrained: "No sessions",

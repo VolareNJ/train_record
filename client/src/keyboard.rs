@@ -13,25 +13,34 @@ pub enum Kind
 #[wasm_bindgen::prelude::wasm_bindgen]
 extern "C" {
     #[wasm_bindgen(js_name = trainRecordInputMode)]
-    fn input_mode(kind: u8);
+    fn input_mode(kind: u8, focused: bool, hovered: bool, label: &str);
     #[wasm_bindgen(js_name = trainRecordInputY)]
     fn input_y() -> f32;
     #[wasm_bindgen(js_name = trainRecordClearInput)]
     pub fn clear_input();
+    #[wasm_bindgen(js_name = trainRecordFocusInput)]
+    pub fn focus_input(kind: u8);
 }
 
 pub fn appearance(
     kind: Kind,
-) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style
+    label: &str,
+) -> impl Fn(&iced::Theme, iced::widget::text_input::Status) -> iced::widget::text_input::Style + '_
 {
     move |theme, status| {
         #[cfg(target_arch = "wasm32")]
-        if matches!(status, iced::widget::text_input::Status::Focused { .. })
+        match status
         {
-            input_mode(kind as u8);
+            iced::widget::text_input::Status::Focused { is_hovered } =>
+            {
+                input_mode(kind as u8, true, is_hovered, label);
+            },
+            iced::widget::text_input::Status::Hovered => input_mode(kind as u8, false, true, ""),
+            _ =>
+            {},
         }
         #[cfg(not(target_arch = "wasm32"))]
-        let _ = kind;
+        let _ = (kind, label);
         crate::style::text_input(theme, status)
     }
 }
@@ -50,6 +59,11 @@ fn lift(previous: iced::Size, current: iced::Size, y: f32) -> f32
 #[cfg(target_arch = "wasm32")]
 pub fn adjust(previous: iced::Size, current: iced::Size) -> iced::Task<crate::app::Message>
 {
+    if (previous.width - current.width).abs() > 1.0 && input_y() > 0.0
+    {
+        clear_input();
+        return iced::Task::none();
+    }
     if current.height < previous.height
     {
         let y = lift(previous, current, input_y());

@@ -5,9 +5,10 @@ pub struct State
     pub phase_name: String,
     pub items: Vec<crate::model::Template>,
     pub exercises: Vec<crate::model::Exercise>,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub error: Option<String>,
     pub confirm_delete: Option<i64>,
+    pub saving: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -32,29 +33,37 @@ pub enum Message
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
+    if app.templates.saving
+        && !matches!(
+            message,
+            Message::Loaded(..) | Message::Deleted(_) | Message::Sorted(_)
+        )
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Refresh =>
         {
-            app.templates.loading = true;
             app.templates.error = None;
+            app.templates.confirm_delete = None;
             let api = app.api.clone();
             let phase_id = app.templates.phase_id;
-            iced::Task::perform(
+            let task = iced::Task::perform(
                 async move {
-                    let templates = api.templates(phase_id).await?;
-                    let exercises = api.exercises(None).await?;
-                    Ok((templates, exercises))
+                    iced::futures::future::try_join(api.templates(phase_id), api.exercises(None))
+                        .await
                 },
                 move |result| crate::app::Message::Templates(Message::Loaded(phase_id, result)),
-            )
+            );
+            app.templates.fetch.start(task)
         },
         Message::Loaded(id, _) if id != app.templates.phase_id => iced::Task::none(),
         Message::Loaded(_, result) => match result
         {
             Ok((templates, exercises)) =>
             {
-                app.templates.loading = false;
+                app.templates.fetch.finish();
                 app.templates.error = None;
                 app.templates.items = templates;
                 app.templates.exercises = exercises;
@@ -62,7 +71,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             },
             Err(error) =>
             {
-                app.templates.loading = false;
+                app.templates.fetch.finish();
                 if matches!(error, crate::api::ApiError::Unauthorized)
                 {
                     crate::app::report_error(app, error)
@@ -86,6 +95,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Edit(id) =>
         {
+            if app.templates.fetch.pending()
+            {
+                return iced::Task::none();
+            }
             if let Some(template) = app.templates.items.iter().find(|item| item.id == id)
             {
                 app.template_form = crate::pages::template_form::State::from_template(
@@ -100,54 +113,81 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Delete(id) =>
         {
+            if app.templates.fetch.pending()
+                || !app.templates.items.iter().any(|item| item.id == id)
+            {
+                return iced::Task::none();
+            }
             app.templates.confirm_delete = Some(id);
             iced::Task::none()
         },
         Message::DeleteConfirmed(id) =>
         {
+            if app.templates.fetch.pending()
+                || app.templates.confirm_delete != Some(id)
+                || !app.templates.items.iter().any(|item| item.id == id)
+            {
+                return iced::Task::none();
+            }
+            app.templates.saving = true;
             let api = app.api.clone();
             iced::Task::perform(async move { api.template_delete(id).await }, |result| {
                 crate::app::Message::Templates(Message::Deleted(result))
             })
         },
-        Message::Deleted(result) => match result
+        Message::Deleted(result) =>
         {
-            Ok(_) =>
+            app.templates.saving = false;
+            match result
             {
-                app.templates.confirm_delete = None;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                update(app, Message::Refresh)
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(_) =>
+                {
+                    app.templates.confirm_delete = None;
+                    app.notify(crate::app::Notice::Deleted);
+                    update(app, Message::Refresh)
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
         Message::DeleteCancel =>
         {
             app.templates.confirm_delete = None;
             iced::Task::none()
         },
-        Message::MoveUp(id) =>
+        Message::MoveUp(id) | Message::MoveDown(id) =>
         {
-            let api = app.api.clone();
-            iced::Task::perform(async move { api.template_sort(id, "up").await }, |result| {
-                crate::app::Message::Templates(Message::Sorted(result))
-            })
-        },
-        Message::MoveDown(id) =>
-        {
+            if app.templates.fetch.pending()
+                || !app.templates.items.iter().any(|item| item.id == id)
+            {
+                return iced::Task::none();
+            }
+            let direction = if matches!(message, Message::MoveUp(_))
+            {
+                "up"
+            }
+            else
+            {
+                "down"
+            };
+            app.templates.saving = true;
             let api = app.api.clone();
             iced::Task::perform(
-                async move { api.template_sort(id, "down").await },
+                async move { api.template_sort(id, direction).await },
                 |result| crate::app::Message::Templates(Message::Sorted(result)),
             )
         },
-        Message::Sorted(result) => match result
+        Message::Sorted(result) =>
         {
-            Ok(items) =>
+            app.templates.saving = false;
+            match result
             {
-                app.templates.items = items;
-                iced::Task::none()
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(items) =>
+                {
+                    app.templates.items = items;
+                    iced::Task::none()
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
         Message::UseTemplate(id) =>
         {
@@ -180,14 +220,14 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             crate::copy::phase::text(app.lang).archived_hint,
         ));
     }
-    else if !app.templates.loading && app.templates.error.is_none()
+    else if !app.templates.fetch.pending() && app.templates.error.is_none()
     {
         content = content.push(crate::ui::create_button(
             text.new_template,
             crate::app::Message::Templates(Message::New),
         ));
     }
-    if app.templates.loading
+    if app.templates.fetch.pending()
     {
         content = content.push(crate::ui::loading(common.loading));
     }
@@ -202,7 +242,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
-    if app.templates.items.is_empty() && !app.templates.loading && app.templates.error.is_none()
+    if app.templates.items.is_empty()
+        && !app.templates.fetch.pending()
+        && app.templates.error.is_none()
     {
         content = content.push(crate::ui::empty_card(text.empty, text.add_hint, None));
     }

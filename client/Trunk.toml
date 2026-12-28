@@ -3,6 +3,19 @@ target = "index.html"
 dist = "../server/static/app"
 public_url = "/static/app/"
 
+[[hooks]]
+stage = "post_build"
+command = "sh"
+command_arguments = ["-ec", '''
+  [ "$TRUNK_PROFILE" = release ] || exit 0
+  command -v gzip >/dev/null || exit 0
+  cd "$TRUNK_STAGING_DIR"
+  for asset in *.wasm *.js; do
+    [ -f "$asset" ] || continue
+    gzip -nc "$asset" > "$asset.gz"
+  done
+''']
+
 [serve]
 addresses = ["0.0.0.0"]
 port = 8081

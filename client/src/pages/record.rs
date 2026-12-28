@@ -242,7 +242,16 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             Ok(_) =>
             {
                 app.record.saving = false;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                app.notify(
+                    if app.record.completed
+                    {
+                        crate::app::Notice::Completed
+                    }
+                    else
+                    {
+                        crate::app::Notice::Saved
+                    },
+                );
                 refresh_training(app)
             },
             Err(error) =>
@@ -261,6 +270,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Delete =>
         {
+            if !app.record.confirm_delete
+            {
+                return iced::Task::none();
+            }
             let Some(id) = app.record.record_id
             else
             {
@@ -286,6 +299,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         Message::ConfigSaved(_, result) =>
         {
             app.record.config_saving = false;
+            if result.is_ok()
+            {
+                app.stats.stale = true;
+            }
             if std::mem::take(&mut app.record.config_changed)
             {
                 return save_config(app);
@@ -312,7 +329,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 Ok(_) =>
                 {
                     app.record.confirm_delete = false;
-                    app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                    app.notify(crate::app::Notice::Deleted);
                     refresh_training(app)
                 },
                 Err(error) => crate::app::report_error(app, error),
@@ -373,6 +390,7 @@ fn draft_overrides_plan_but_is_not_the_reference()
 
 fn refresh_training(app: &mut crate::app::App) -> iced::Task<crate::app::Message>
 {
+    app.history.fetch.finish();
     app.history.calendar = None;
     app.today.data = None;
     crate::app::navigate(app, crate::app::Nav::Home(crate::app::Tab::Today))
@@ -411,27 +429,27 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         );
     };
     let body_weight = app.user.as_ref().and_then(|user| user.body_weight);
-    let mut plan_line = common.plan_line(item, body_weight);
-    if item.plan_rest.is_some()
-    {
-        plan_line.push_str(" · ");
-        plan_line.push_str(&common.rest_time(item.plan_rest));
-    }
     let mut target = iced::widget::column![
         iced::widget::row![
             iced::widget::text(text.plan_values)
                 .size(13)
                 .color(crate::style::SUBTLE)
                 .width(iced::Length::Fill),
-            crate::ui::badge(
-                crate::i18n::part_label(app.lang, &state.body_part),
-                crate::style::PRIMARY_LIGHT
-            ),
         ]
+        .extend(
+            item.plan_rest
+                .map(|seconds| crate::ui::muted(common.rest_time(Some(seconds))))
+        )
+        .push(crate::ui::badge(
+            crate::i18n::part_label(app.lang, &state.body_part),
+            crate::style::PRIMARY_LIGHT
+        ))
+        .spacing(10)
         .align_y(iced::Alignment::Center),
-        iced::widget::text(plan_line)
+        iced::widget::text(common.plan_line(item, body_weight))
             .size(16)
             .font(crate::style::bold())
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .color(crate::style::TEXT),
     ]
     .spacing(8);
@@ -516,34 +534,20 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             Message::Load(change)
         )),
         iced::widget::row![
-            crate::ui::text_field(
-                common.sets,
-                "3",
-                &state.sets,
-                |value| crate::app::Message::Record(Message::Sets(value)),
-                crate::keyboard::Kind::Integer,
-            )
-            .width(iced::Length::Fill),
-            crate::ui::text_field(
-                common.reps,
-                "8",
-                &state.reps,
-                |value| crate::app::Message::Record(Message::Reps(value)),
-                crate::keyboard::Kind::Integer,
-            )
-            .width(iced::Length::Fill),
+            crate::ui::load::counter(common.sets, "3", &state.sets, 1, |value| {
+                crate::app::Message::Record(Message::Sets(value))
+            },),
+            crate::ui::load::counter(common.reps, "8", &state.reps, 1, |value| {
+                crate::app::Message::Record(Message::Reps(value))
+            },),
         ]
         .spacing(10),
         crate::ui::checkbox_field(text.sync_defaults, state.sync_defaults, |value| {
             crate::app::Message::Record(Message::SyncDefaults(value))
         }),
-        crate::ui::text_field(
-            text.rest_seconds,
-            "90",
-            &state.rest,
-            |value| crate::app::Message::Record(Message::Rest(value)),
-            crate::keyboard::Kind::Integer,
-        ),
+        crate::ui::load::counter(text.rest_seconds, "90", &state.rest, 15, |value| {
+            crate::app::Message::Record(Message::Rest(value))
+        },),
         crate::ui::text_field(
             common.feeling,
             text.feeling_hint,

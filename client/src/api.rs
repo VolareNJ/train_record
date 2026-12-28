@@ -68,7 +68,10 @@ impl Api
             None => builder,
         };
         #[cfg(target_arch = "wasm32")]
-        let builder = builder.fetch_credentials_include();
+        let builder = builder
+            .fetch_credentials_include()
+            .fetch_cache_no_store()
+            .timeout(std::time::Duration::from_secs(30));
         builder
     }
 

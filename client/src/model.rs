@@ -169,6 +169,25 @@ pub struct Dashboard
     pub template_count: i64,
     pub plan_count: i64,
     pub current_phase: Option<DashboardPhase>,
+    #[serde(default)]
+    pub week: Vec<ActivityDay>,
+}
+
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct ActivityDay
+{
+    pub date: String,
+    pub completed: u32,
+    #[serde(default)]
+    pub drafts: u32,
+}
+
+impl ActivityDay
+{
+    pub fn has_records(&self) -> bool
+    {
+        self.completed > 0 || self.drafts > 0
+    }
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]

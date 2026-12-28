@@ -168,7 +168,7 @@ pub(crate) async fn calendar_view(
 ///    → 元组查询（和页面层同款，拿部位/模式/杆重）
 /// 4. 查动作索引（id → 名字）
 /// 5. 组装 DayRecordOut（含 1rm）
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, sqlx::FromRow)]
 pub struct DayRecordOut
 {
     pub id: i64,
@@ -188,6 +188,7 @@ pub struct DayRecordOut
     pub completed: bool,
     /// Epley 1RM（实时计算，无效记录 → 0.0）
     #[serde(rename = "1rm")]
+    #[sqlx(skip)]
     pub one_rm: f64,
 }
 
@@ -212,99 +213,29 @@ pub(crate) async fn day_records(
     // 日期格式校验
     validate_date(date)?;
 
-    // 查该天记录（JOIN exercises 数据隔离）
-    // 元组：(id, exercise_id, mode, weight, sets, reps, rest,
-    //        feeling, strategy, key_points, bar, unit, body_part, completed)
-    let rows_raw = sqlx::query_as::<
-        _,
-        (
-            i64,
-            i64,
-            String,
-            f64,
-            i64,
-            i64,
-            i64,
-            String,
-            String,
-            String,
-            Option<f64>,
-            String,
-            String,
-            bool,
-        ),
-    >(
-        "SELECT r.id, r.exercise_id, r.mode, r.weight, r.sets, r.reps, r.rest,
-        r.feeling, r.strategy, r.key_points,
-        COALESCE(pi.plan_bar_weight, e.bar_weight) AS bar,
-        e.default_unit, e.body_part, r.completed
+    let mut out = sqlx::query_as::<_, DayRecordOut>(
+        "SELECT r.id, r.exercise_id, e.name AS exercise_name, e.body_part,
+        r.mode, r.weight, r.sets, r.reps, r.rest, r.feeling, r.strategy,
+        r.key_points, COALESCE(pi.plan_bar_weight, e.bar_weight) AS bar_weight,
+        e.default_unit AS unit, r.completed
         FROM records r
         INNER JOIN exercises e ON r.exercise_id = e.id
+        INNER JOIN phases p ON r.phase_id = p.id
         LEFT JOIN plan_items pi ON r.plan_item_id = pi.id
-        WHERE e.user_id = ? AND r.record_date = ?
+        WHERE e.user_id = ? AND p.user_id = ? AND r.record_date = ?
         ORDER BY e.sort_order ASC, r.id",
     )
+    .bind(user_id)
     .bind(user_id)
     .bind(date)
     .fetch_all(pool)
     .await
     .map_err(crate::api::rest::ApiError::Database)?;
 
-    // 动作名索引（id → 名字）
-    let ex_names: std::collections::HashMap<i64, String> =
-        sqlx::query_as::<_, crate::models::Exercise>("SELECT * FROM exercises WHERE user_id = ?")
-            .bind(user_id)
-            .fetch_all(pool)
-            .await
-            .map_err(crate::api::rest::ApiError::Database)?
-            .into_iter()
-            .map(|e| (e.id, e.name))
-            .collect();
-
-    // 组装（1RM 实时算）
-    let out = rows_raw
-        .iter()
-        .map(
-            |(
-                id,
-                ex_id,
-                mode,
-                weight,
-                sets,
-                reps,
-                rest,
-                feeling,
-                strategy,
-                key_points,
-                bar,
-                unit,
-                body_part,
-                completed,
-            )| {
-                DayRecordOut {
-                    id: *id,
-                    exercise_id: *ex_id,
-                    exercise_name: ex_names
-                        .get(ex_id)
-                        .cloned()
-                        .unwrap_or_else(|| "未知动作".to_string()),
-                    body_part: body_part.clone(),
-                    mode: mode.clone(),
-                    weight: *weight,
-                    sets: *sets,
-                    reps: *reps,
-                    rest: *rest,
-                    feeling: feeling.clone(),
-                    strategy: strategy.clone(),
-                    key_points: key_points.clone(),
-                    bar_weight: bar.unwrap_or(0.0),
-                    unit: unit.clone(),
-                    completed: *completed,
-                    one_rm: crate::calc::epley_1rm(*weight, *reps),
-                }
-            },
-        )
-        .collect();
+    for row in &mut out
+    {
+        row.one_rm = crate::calc::epley_1rm(row.weight, row.reps);
+    }
 
     Ok(out)
 }
@@ -521,5 +452,81 @@ fn validate_date(date: &str) -> Result<(), crate::api::rest::ApiError>
         _ => Err(crate::api::rest::ApiError::Validation(
             "日期格式必须是 YYYY-MM-DD".to_string(),
         )),
+    }
+}
+
+#[cfg(test)]
+mod tests
+{
+    #[tokio::test]
+    async fn day_records_joins_names_weights_and_scopes_owner_phase_and_date()
+    {
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+        sqlx::raw_sql(
+            "INSERT INTO users (id, username, password_hash) VALUES (1, 'owner', ''), (2, 'other', '');
+             INSERT INTO phases (id, user_id, name, archived) VALUES (1, 1, 'owner', 0), (2, 2, 'other', 0);
+             INSERT INTO exercises (id, user_id, name, body_part, bar_weight, default_unit, sort_order) VALUES
+                (1, 1, 'press', 'chest', 20, 'kg', 2),
+                (2, 1, 'row', 'back', 15, 'lb', 1),
+                (3, 2, 'other', 'legs', 25, 'kg', 1);
+             INSERT INTO plans (id, phase_id, date) VALUES (1, 1, '2026-03-01');
+             INSERT INTO plan_items (id, plan_id, exercise_id, plan_bar_weight) VALUES (1, 1, 1, 10), (2, 1, 2, NULL);
+             INSERT INTO records (id, plan_item_id, exercise_id, record_date, weight, sets, reps, rest, feeling, strategy, key_points, mode, phase_id, completed) VALUES
+                (1, 1, 1, '2026-03-01', 60, 4, 8, 90, 'good', 'up', 'chest up', 'bar', 1, 1),
+                (2, 2, 2, '2026-03-01', 30, 3, 5, 75, 'draft feel', 'draft plan', 'draft point', 'std', 1, 0),
+                (3, NULL, 2, '2026-03-02', 32, 3, 5, 60, '', '', '', 'std', 1, 1),
+                (4, NULL, 1, '2026-03-01', 50, 3, 5, 60, '', '', '', 'bar', 2, 1),
+                (5, NULL, 3, '2026-03-01', 40, 3, 5, 60, '', '', '', 'bar', 1, 1),
+                (6, NULL, 3, '2026-03-01', 45, 3, 5, 60, '', '', '', 'bar', 2, 1);",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let rows = super::day_records(&pool, 1, "2026-03-01").await.unwrap();
+        assert_eq!(rows.iter().map(|r| r.id).collect::<Vec<_>>(), vec![2, 1]);
+        assert_eq!(rows[0].exercise_name, "row");
+        assert_eq!(rows[0].body_part, "back");
+        assert_eq!(rows[0].mode, "std");
+        assert_eq!(rows[0].weight, 30.0);
+        assert_eq!(rows[0].sets, 3);
+        assert_eq!(rows[0].reps, 5);
+        assert_eq!(rows[0].rest, 75);
+        assert_eq!(rows[0].feeling, "draft feel");
+        assert_eq!(rows[0].strategy, "draft plan");
+        assert_eq!(rows[0].key_points, "draft point");
+        assert_eq!(rows[0].bar_weight, 15.0);
+        assert_eq!(rows[0].unit, "lb");
+        assert!(!rows[0].completed);
+        assert_eq!(rows[0].one_rm, crate::calc::epley_1rm(30.0, 5));
+        assert_eq!(rows[1].exercise_name, "press");
+        assert_eq!(rows[1].bar_weight, 10.0);
+        assert_eq!(rows[1].unit, "kg");
+        assert!(rows[1].completed);
+        assert_eq!(rows[1].one_rm, crate::calc::epley_1rm(60.0, 8));
+        let json = serde_json::to_value(&rows[1]).unwrap();
+        assert_eq!(json["exercise_name"], "press");
+        assert_eq!(json["bar_weight"], 10.0);
+        assert_eq!(
+            json["1rm"],
+            serde_json::to_value(crate::calc::epley_1rm(60.0, 8)).unwrap()
+        );
+
+        let next_day = super::day_records(&pool, 1, "2026-03-02").await.unwrap();
+        assert_eq!(next_day.len(), 1);
+        assert_eq!(next_day[0].id, 3);
+
+        let other = super::day_records(&pool, 2, "2026-03-01").await.unwrap();
+        assert_eq!(other.iter().map(|r| r.id).collect::<Vec<_>>(), vec![6]);
+
+        assert!(matches!(
+            super::day_records(&pool, 1, "2026/03/01").await,
+            Err(crate::api::rest::ApiError::Validation(_))
+        ));
     }
 }

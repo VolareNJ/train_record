@@ -1,9 +1,22 @@
-#[cfg(target_arch = "wasm32")]
-use wasm_bindgen::JsCast;
-
 const LANG_KEY: &str = "train_record.lang";
+const MOTION_KEY: &str = "train_record.reduce_motion";
 #[cfg(not(target_arch = "wasm32"))]
 const TOKEN_KEY: &str = "train_record.token";
+
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = trainRecordReady)]
+    pub fn ready(connected: bool);
+    #[wasm_bindgen(js_name = trainRecordNotice)]
+    pub fn announce(message: &str);
+    #[wasm_bindgen(js_name = trainRecordLanguage)]
+    fn set_language(english: bool);
+    #[wasm_bindgen(js_name = trainRecordReduceMotion)]
+    fn set_reduce_motion(reduce: bool);
+    #[wasm_bindgen(catch, js_name = trainRecordUploadBackup)]
+    async fn pick_backup() -> Result<wasm_bindgen::JsValue, wasm_bindgen::JsValue>;
+}
 
 #[cfg(target_arch = "wasm32")]
 fn storage_get(key: &str) -> Option<String>
@@ -40,11 +53,20 @@ fn storage_get(key: &str) -> Option<String>
 {
     match key
     {
-        LANG_KEY => std::fs::read_to_string(
+        LANG_KEY | MOTION_KEY => std::fs::read_to_string(
             std::path::Path::new(&std::env::var("HOME").ok()?)
                 .join(".config")
                 .join("train_record_client")
-                .join("lang"),
+                .join(
+                    if key == LANG_KEY
+                    {
+                        "lang"
+                    }
+                    else
+                    {
+                        "reduce_motion"
+                    },
+                ),
         )
         .ok()
         .map(|value| value.trim().to_string()),
@@ -72,6 +94,7 @@ fn storage_set(key: &str, value: &str)
     let target = match key
     {
         LANG_KEY => dir.join("lang"),
+        MOTION_KEY => dir.join("reduce_motion"),
         TOKEN_KEY => path,
         _ => return,
     };
@@ -89,66 +112,19 @@ fn storage_remove(key: &str)
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn upload_backup() -> Result<String, String>
+pub async fn upload_backup() -> Result<bool, String>
 {
-    let window = web_sys::window().ok_or_else(|| "没有浏览器窗口".to_string())?;
-    let function = js_sys::Reflect::get(
-        &window,
-        &wasm_bindgen::JsValue::from_str("trainRecordUploadBackup"),
-    )
-    .map_err(|_| "没有上传桥接函数".to_string())?;
-    let function: js_sys::Function = function
-        .dyn_into()
-        .map_err(|_| "上传桥接不是函数".to_string())?;
-    let promise = function
-        .call0(&window)
-        .map_err(|_| "无法打开文件选择器".to_string())?;
-    let promise: js_sys::Promise = promise
-        .dyn_into()
-        .map_err(|_| "上传桥接没有返回 Promise".to_string())?;
-    let result = wasm_bindgen_futures::JsFuture::from(promise)
+    pick_backup()
         .await
-        .map_err(|_| "上传失败".to_string())?;
-    let ok = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("ok"))
-        .ok()
-        .and_then(|value| value.as_bool())
-        .unwrap_or(false);
-    let message = js_sys::Reflect::get(&result, &wasm_bindgen::JsValue::from_str("message"))
-        .ok()
-        .and_then(|value| value.as_string())
-        .unwrap_or_default();
-    if ok
-    {
-        Ok(
-            if message.is_empty()
-            {
-                "数据库已恢复".to_string()
-            }
-            else
-            {
-                message
-            },
-        )
-    }
-    else
-    {
-        Err(
-            if message.is_empty()
-            {
-                "上传恢复失败".to_string()
-            }
-            else
-            {
-                message
-            },
-        )
-    }
+        .map_err(|error| error.as_string().unwrap_or_default())?
+        .as_bool()
+        .ok_or_else(String::new)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn upload_backup() -> Result<String, String>
+pub async fn upload_backup() -> Result<bool, String>
 {
-    Err("上传恢复目前仅支持网页版".to_string())
+    Err(String::new())
 }
 
 pub fn base_url() -> String
@@ -176,7 +152,21 @@ pub fn load_lang() -> crate::i18n::Lang
 
 pub fn save_lang(lang: crate::i18n::Lang)
 {
+    #[cfg(target_arch = "wasm32")]
+    set_language(!lang.is_zh());
     storage_set(LANG_KEY, if lang.is_zh() { "zh" } else { "en" });
+}
+
+pub fn load_reduce_motion() -> bool
+{
+    storage_get(MOTION_KEY).as_deref() == Some("1")
+}
+
+pub fn save_reduce_motion(reduce: bool)
+{
+    #[cfg(target_arch = "wasm32")]
+    set_reduce_motion(reduce);
+    storage_set(MOTION_KEY, if reduce { "1" } else { "0" });
 }
 
 #[cfg(target_arch = "wasm32")]

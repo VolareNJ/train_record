@@ -39,10 +39,80 @@
         touch-action: manipulation;
         -webkit-tap-highlight-color: transparent;
       }
-      #iced {
-        height: 100%;
+      #startup {
+        position: fixed;
+        inset: 0;
+        z-index: 1;
         display: grid;
-        place-items: center;
+        place-content: center;
+        justify-items: center;
+        gap: 18px;
+        background: radial-gradient(ellipse at 50% 38%, #213021, #0e1011 58%);
+        color: #edf3ed;
+        font: 600 14px/1.5 system-ui, sans-serif;
+      }
+      #startup .track {
+        width: 140px;
+        height: 3px;
+        border-radius: 2px;
+        overflow: hidden;
+        background: #364330;
+      }
+      #startup .track::before {
+        content: "";
+        display: block;
+        height: 100%;
+        background: linear-gradient(90deg, #68dfbd, #c3f45b);
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        #startup.motion .track::before {
+          animation: loading 1.3s ease-in-out 9;
+        }
+      }
+      @keyframes loading {
+        from { transform: translateX(-100%); }
+        to { transform: translateX(100%); }
+      }
+      #startup a, #web {
+        color: #c3f45b;
+        padding: 12px 16px;
+      }
+      #startup button {
+        font: inherit;
+        background: #c3f45b;
+        color: #101410;
+        border: none;
+        border-radius: 12px;
+        padding: 12px 30px;
+        cursor: pointer;
+      }
+      #web {
+        position: fixed;
+        z-index: 2;
+        top: max(12px, env(safe-area-inset-top));
+        left: max(12px, env(safe-area-inset-left));
+        font: 600 15px system-ui, sans-serif;
+        background: #1c2422;
+        border-radius: 10px;
+      }
+      #web:not(:focus), #notice {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        padding: 0;
+        clip-path: inset(50%);
+      }
+      #tap {
+        position: fixed;
+        pointer-events: none;
+        width: 44px;
+        height: 44px;
+        margin: -23px;
+        border-radius: 50%;
+        border: 1px solid #d1f986;
+        background: #c3f45b26;
+        opacity: 0;
       }
       canvas {
         display: block;
@@ -54,10 +124,85 @@
     </style>
   </head>
   <body>
-    <div id="iced"><img src="mark.svg" width="62" height="44" alt="" /></div>
+    <a id="web" href="/"></a>
+    <div id="notice" role="status" aria-atomic="true"></div>
+    <div id="iced"></div>
+    <div id="tap" aria-hidden="true"></div>
+    <div id="startup">
+      <img src="mark.svg" width="62" height="44" alt="" />
+      <div class="track"></div>
+      <div role="status"></div>
+      <button type="button" hidden></button>
+      <a href="/" hidden></a>
+      <noscript><a href="/">打开网页版 / Open web version</a></noscript>
+    </div>
     <script>
       (() => {
         const root = document.documentElement;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+        let reduceMotion = false;
+        window.trainRecordReduceMotion = reduce => { reduceMotion = reduce; };
+        window.trainRecordMotionAllowed = () => !reduceMotion && !reduced.matches && !document.hidden;
+        const startup = document.getElementById("startup");
+        const bootText = english => english
+          ? { title: "Train Record", loading: "Loading workout log", slow: "Still loading",
+              failed: "Could not start Train Record", offline: "Can't reach the server. Check your connection.",
+              retry: "Reload", web: "Open web version" }
+          : { title: "训练记录", loading: "正在加载训练记录", slow: "加载时间较长",
+              failed: "训练记录启动失败", offline: "暂时无法连接服务器，请检查网络。",
+              retry: "重新加载", web: "打开网页版" };
+        window.trainRecordLanguage = (english) => {
+          root.lang = english ? "en" : "zh-CN";
+          const text = bootText(english);
+          document.title = text.title;
+          document.getElementById("web").textContent = text.web;
+          document.querySelector("canvas")?.setAttribute("aria-label", document.title);
+        };
+        window.trainRecordNotice = message => {
+          document.getElementById("notice").textContent = message;
+        };
+        let english = false;
+        try {
+          english = localStorage.getItem("train_record.lang") === "en";
+          reduceMotion = localStorage.getItem("train_record.reduce_motion") === "1";
+          startup.classList.toggle("motion", !reduceMotion);
+        } catch {}
+        window.trainRecordLanguage(english);
+        const text = bootText(english);
+        const status = startup.querySelector("[role=status]");
+        const retry = startup.querySelector("button");
+        const link = startup.querySelector("a");
+        status.textContent = text.loading;
+        retry.textContent = text.retry;
+        retry.onclick = () => window.location.reload();
+        link.textContent = text.web;
+        const fallback = message => {
+          clearTimeout(timeout);
+          status.textContent = message;
+          startup.querySelector(".track").hidden = true;
+          retry.hidden = false;
+          link.hidden = false;
+        };
+        const timeout = setTimeout(() => fallback(text.slow), 12000);
+        const boot = new AbortController();
+        window.addEventListener("error", event => {
+          if (event.target === window || event.target instanceof HTMLScriptElement) {
+            fallback(text.failed);
+          }
+        }, { capture: true, signal: boot.signal });
+        window.addEventListener("unhandledrejection", () => fallback(text.failed),
+          { signal: boot.signal });
+        window.trainRecordReady = connected => {
+          boot.abort();
+          clearTimeout(timeout);
+          if (!connected) {
+            fallback(text.offline);
+            return;
+          }
+          window.trainRecordLanguage(english);
+          startup.remove();
+          delete window.trainRecordReady;
+        };
         const viewport = window.visualViewport;
         const resize = () => {
           if (viewport && viewport.scale !== 1) return;
@@ -73,7 +218,6 @@
         input.autocomplete = "off";
         input.autocapitalize = "off";
         input.spellcheck = false;
-        input.setAttribute("aria-hidden", "true");
         input.style.cssText =
           "position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;" +
           "font-size:16px;border:0;padding:0;margin:0;pointer-events:none;";
@@ -84,18 +228,32 @@
         let gesture = null;
         let fieldY = 0;
         let mode = -1;
+        let hoveredMode = 0;
+        let tabbing = false;
         const reset = () => {
           last = "";
           composing = false;
           input.value = "";
         };
-        input.addEventListener("blur", reset);
+        document.addEventListener("blur", event => {
+          if (event.target instanceof HTMLCanvasElement && event.relatedTarget === input) {
+            event.stopPropagation();
+          }
+        }, true);
+        input.addEventListener("blur", event => {
+          reset();
+          if (!(event.relatedTarget instanceof HTMLCanvasElement)) send("Escape");
+        });
         window.trainRecordClearInput = () => {
-          input.blur();
+          tabbing = false;
+          if (document.activeElement === input) {
+            input.blur();
+            document.querySelector("canvas")?.focus({ preventScroll: true });
+          }
           reset();
           fieldY = 0;
         };
-        window.trainRecordInputMode = (kind) => {
+        const setMode = kind => {
           if (mode === kind) return;
           mode = kind;
           reset();
@@ -103,45 +261,119 @@
           input.inputMode = kind === 2 ? "numeric" : kind === 3 ? "decimal" : "text";
           input.enterKeyHint = kind === 4 ? "next" : "done";
         };
+        window.trainRecordInputMode = (kind, focused, hovered, label) => {
+          if (hovered) hoveredMode = kind;
+          if (!focused) return;
+          setMode(kind);
+          if (input.getAttribute("aria-label") !== label) input.setAttribute("aria-label", label);
+          if (tabbing) {
+            tabbing = false;
+            queueMicrotask(() => input.focus({ preventScroll: true }));
+          }
+        };
+        window.trainRecordFocusInput = kind => {
+          hoveredMode = kind;
+          tabbing = true;
+        };
+        document.addEventListener("keydown", event => {
+          if (event.target instanceof HTMLCanvasElement &&
+              (event.key === "Tab" || (event.key === "Enter" && mode === 4))) {
+            tabbing = true;
+          }
+        }, true);
         window.trainRecordInputY = () => document.activeElement === input ? fieldY : 0;
 
-        const send = (key, shiftKey = false) => {
+        let shortcut = false;
+        const send = key => {
           const canvas = document.querySelector("canvas");
           if (!canvas) return;
-          const init = { key, shiftKey, bubbles: true, cancelable: true };
+          if (shortcut) {
+            canvas.dispatchEvent(new KeyboardEvent("keyup", { key: "Control" }));
+            shortcut = false;
+          }
+          const init = { key, bubbles: true, cancelable: true };
           canvas.dispatchEvent(new KeyboardEvent("keydown", init));
           canvas.dispatchEvent(new KeyboardEvent("keyup", init));
         };
         const sync = () => {
           const value = input.value;
           if (value === last) return;
-          const before = Array.from(last);
-          const after = Array.from(value);
-          let i = 0;
-          while (i < before.length && before[i] === after[i]) i++;
-          for (let j = i; j < before.length; j++) send("Backspace");
-          for (; i < after.length; i++) send(after[i]);
+          if (value.startsWith(last)) {
+            for (const letter of value.slice(last.length)) send(letter);
+          } else {
+            const before = Array.from(last);
+            const after = Array.from(value);
+            let i = 0;
+            while (i < before.length && before[i] === after[i]) i++;
+            for (let j = i; j < before.length; j++) send("Backspace");
+            for (; i < after.length; i++) send(after[i]);
+          }
           last = value;
         };
 
+        const focusField = (canvas, y) => {
+          if (!tabbing && canvas.style.cursor !== "text") {
+            window.trainRecordClearInput();
+            return;
+          }
+          reset();
+          setMode(hoveredMode);
+          fieldY = y - canvas.getBoundingClientRect().top;
+          input.focus({ preventScroll: true });
+        };
+        const tap = document.getElementById("tap");
+        let ripple;
+        const feedback = event => {
+          if (event.target.style.cursor !== "pointer" || !window.trainRecordMotionAllowed()) return;
+          ripple?.cancel();
+          tap.style.left = `${event.clientX}px`;
+          tap.style.top = `${event.clientY}px`;
+          ripple = tap.animate([
+            { transform: "scale(0.5)", opacity: 0.8 },
+            { transform: "scale(1.65)", opacity: 0 }
+          ], { duration: 290, easing: "ease-out" });
+        };
         const canvasTouch = event => event.isTrusted && event.pointerType === "touch" &&
           event.target instanceof HTMLCanvasElement;
-        document.addEventListener("pointerdown", event => {
-          if (!canvasTouch(event)) return;
-          event.preventDefault();
-          event.stopPropagation();
-          gesture = event.isPrimary ? { start: event, y: event.clientY, moved: false } : null;
+        document.addEventListener("touchstart", event => {
+          if (event.target instanceof HTMLCanvasElement && (!event.cancelable || event.touches.length > 1)) {
+            event.stopPropagation();
+          }
+        }, { capture: true, passive: true });
+        const moveCursor = event => {
           event.target.dispatchEvent(new PointerEvent("pointermove", {
             pointerType: "mouse", button: -1, bubbles: true,
-            clientX: event.clientX, clientY: event.clientY
+            clientX: event.clientX, clientY: event.clientY, coalescedEvents: [event]
           }));
+        };
+        document.addEventListener("pointerdown", event => {
+          if (event.isTrusted) tabbing = false;
+          if (!canvasTouch(event)) return;
+          if (event.cancelable) event.preventDefault();
+          event.stopPropagation();
+          if (!event.isPrimary) {
+            gesture = null;
+            return;
+          }
+          gesture = { start: event, y: event.clientY, action: "tap" };
+          moveCursor(event);
         }, true);
         document.addEventListener("pointermove", event => {
-          if (!canvasTouch(event) || gesture?.start.pointerId !== event.pointerId) return;
+          if (!canvasTouch(event)) return;
           event.stopPropagation();
-          const { start, y, moved } = gesture;
-          if (!moved && Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) < 9) return;
-          gesture.moved = true;
+          if (gesture?.start.pointerId !== event.pointerId) return;
+          const { start, y } = gesture;
+          if (gesture.action === "tap") {
+            const dx = event.clientX - start.clientX;
+            const dy = event.clientY - start.clientY;
+            if (Math.hypot(dx, dy) < 9) return;
+            gesture.action = event.target.style.cursor === "crosshair" && Math.abs(dx) > Math.abs(dy)
+              ? "chart" : "scroll";
+          }
+          if (gesture.action === "chart") {
+            moveCursor(event);
+            return;
+          }
           gesture.y = event.clientY;
           event.target.dispatchEvent(new WheelEvent("wheel", {
             deltaY: (y - event.clientY) / window.devicePixelRatio,
@@ -151,37 +383,47 @@
         document.addEventListener("pointercancel", () => { gesture = null; }, true);
         document.addEventListener("pointerup", event => {
           if (!canvasTouch(event)) return;
-          if (gesture?.start.pointerId !== event.pointerId || gesture.moved) {
+          if (gesture?.start.pointerId !== event.pointerId || gesture.action !== "tap") {
             event.stopPropagation();
             gesture = null;
             return;
           }
+          feedback(event);
           event.target.dispatchEvent(new PointerEvent("pointerdown", gesture.start));
         }, true);
+        document.addEventListener("pointerup", event => {
+          if (event.isTrusted && event.pointerType === "mouse" && event.button === 0 &&
+              event.target instanceof HTMLCanvasElement) {
+            focusField(event.target, event.clientY);
+          }
+        });
         document.addEventListener("touchend", event => {
-          if (!gesture || gesture.moved || !(event.target instanceof HTMLCanvasElement)) return;
+          if (gesture?.action !== "tap" || !(event.target instanceof HTMLCanvasElement)) return;
           const { start } = gesture;
           gesture = null;
-          if (event.target.style.cursor === "text") {
-            reset();
-            fieldY = start.clientY - event.target.getBoundingClientRect().top;
-            input.focus({ preventScroll: true });
-          } else {
-            window.trainRecordClearInput();
-          }
+          focusField(event.target, start.clientY);
         });
 
-        input.addEventListener("keydown", event => {
-          if (event.isComposing || composing) return;
-          if (["Backspace", "Delete", "Enter", "Tab", "ArrowLeft", "ArrowRight",
-               "ArrowUp", "ArrowDown", "Home", "End", "Escape"].includes(event.key)) {
+        const modifiers = ["Control", "Meta", "Shift", "Alt"];
+        const navigation = ["Backspace", "Delete", "Enter", "Tab", "ArrowLeft", "ArrowRight",
+                            "ArrowUp", "ArrowDown", "Home", "End", "Escape"];
+        const forward = event => {
+          if (event.isComposing || composing || event.key === "Process") return;
+          if (!modifiers.includes(event.key)) {
+            const selectAll = (event.ctrlKey || event.metaKey) && event.code === "KeyA";
+            if (!selectAll && !navigation.includes(event.key)) return;
             event.preventDefault();
-            const dismiss = event.key === "Escape" || (event.key === "Enter" && mode !== 4);
             reset();
-            send(event.key, event.shiftKey);
-            if (dismiss) input.blur();
           }
-        });
+          shortcut = event.ctrlKey || event.metaKey;
+          document.querySelector("canvas")?.dispatchEvent(new KeyboardEvent(event.type, event));
+          if (event.type === "keydown" &&
+              (event.key === "Escape" || (event.key === "Enter" && mode !== 4))) {
+            window.trainRecordClearInput();
+          }
+        };
+        input.addEventListener("keydown", forward);
+        input.addEventListener("keyup", forward);
         input.addEventListener("beforeinput", event => {
           if (event.inputType === "deleteContentBackward" && !input.value && !composing) {
             event.preventDefault();
@@ -199,45 +441,37 @@
       })();
 
       // 数据恢复：用浏览器原生文件选择器上传 .db，成功后由 Rust 侧刷新提示。
-      window.trainRecordUploadBackup = () =>
-        new Promise((resolve) => {
+      window.trainRecordUploadBackup = async () => {
+        const file = await new Promise(resolve => {
           const picker = document.createElement("input");
           picker.type = "file";
           picker.accept = ".db";
-          picker.style.display = "none";
-          picker.onchange = async () => {
-            const file = picker.files && picker.files[0];
-            if (!file) {
-              resolve({ ok: false, message: "没有选择文件" });
-              return;
-            }
-            const data = new FormData();
-            data.append("db_file", file);
-            try {
-              const response = await fetch("/api/v1/admin/backup/upload", {
-                method: "POST",
-                body: data,
-                credentials: "include",
-              });
-              const text = await response.text();
-              let message = text;
-              try {
-                const parsed = JSON.parse(text);
-                message =
-                  parsed.error ||
-                  parsed.message ||
-                  (parsed.ok ? "数据库已恢复" : text);
-              } catch (_) {}
-              resolve({ ok: response.ok, message });
-            } catch (error) {
-              resolve({ ok: false, message: String(error) });
-            }
-          };
+          picker.oncancel = () => resolve(null);
+          picker.onchange = () => resolve(picker.files?.[0]);
           picker.click();
         });
+        if (!file) return false;
+        const data = new FormData();
+        data.append("db_file", file);
+        const response = await fetch("/api/v1/admin/backup/upload", {
+          method: "POST", body: data, credentials: "include",
+        });
+        const result = await response.json();
+        if (!response.ok || !result.ok) throw result.error;
+        return true;
+      };
 
       if ("serviceWorker" in navigator) {
-        navigator.serviceWorker.register("/sw.js");
+        const worker = navigator.serviceWorker;
+        const firstLoad = !worker.controller;
+        worker.register("/sw.js").catch(error => console.warn(error));
+        if (firstLoad) {
+          window.addEventListener("load", async () => {
+            const links = document.querySelectorAll('link[rel="modulepreload"],link[type="application/wasm"]');
+            const registration = await worker.ready;
+            registration.active?.postMessage({ preload: Array.from(links, link => link.href) });
+          }, { once: true });
+        }
       }
     </script>
   </body>

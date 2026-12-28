@@ -2,9 +2,10 @@
 pub struct State
 {
     pub items: Vec<crate::model::Phase>,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub error: Option<String>,
     pub confirm_archive: Option<i64>,
+    pub archiving: bool,
 }
 
 impl State
@@ -33,29 +34,34 @@ pub enum Message
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
+    if app.phases.archiving && !matches!(message, Message::Loaded(_) | Message::Archived(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Refresh =>
         {
-            app.phases.loading = true;
             app.phases.error = None;
+            app.phases.confirm_archive = None;
             let api = app.api.clone();
-            iced::Task::perform(async move { api.phases().await }, |result| {
+            let task = iced::Task::perform(async move { api.phases().await }, |result| {
                 crate::app::Message::Phases(Message::Loaded(result))
-            })
+            });
+            app.phases.fetch.start(task)
         },
         Message::Loaded(result) => match result
         {
             Ok(items) =>
             {
-                app.phases.loading = false;
+                app.phases.fetch.finish();
                 app.phases.error = None;
                 app.phases.items = items;
                 iced::Task::none()
             },
             Err(error) =>
             {
-                app.phases.loading = false;
+                app.phases.fetch.finish();
                 if matches!(error, crate::api::ApiError::Unauthorized)
                 {
                     crate::app::report_error(app, error)
@@ -75,6 +81,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Edit(id) =>
         {
+            if app.phases.fetch.pending()
+            {
+                return iced::Task::none();
+            }
             if let Some(phase) = app
                 .phases
                 .items
@@ -90,6 +100,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         {
             if archived
             {
+                if app.phases.fetch.pending()
+                    || !app.phases.items.iter().any(|phase| phase.id == id)
+                {
+                    return iced::Task::none();
+                }
                 app.phases.confirm_archive = Some(id);
                 iced::Task::none()
             }
@@ -98,23 +113,21 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 archive(app, id, false)
             }
         },
-        Message::ArchiveConfirmed(id) =>
+        Message::ArchiveConfirmed(id) => archive(app, id, true),
+        Message::Archived(result) =>
         {
-            let api = app.api.clone();
-            iced::Task::perform(async move { api.phase_archive(id, true).await }, |result| {
-                crate::app::Message::Phases(Message::Archived(result))
-            })
-        },
-        Message::Archived(result) => match result
-        {
-            Ok(_) =>
+            app.phases.archiving = false;
+            match result
             {
-                app.phases.confirm_archive = None;
-                app.today.data = None;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                update(app, Message::Refresh)
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(_) =>
+                {
+                    app.phases.confirm_archive = None;
+                    app.today.data = None;
+                    app.notify(crate::app::Notice::Saved);
+                    update(app, Message::Refresh)
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
         Message::CancelArchive =>
         {
@@ -136,6 +149,13 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
 
 fn archive(app: &mut crate::app::App, id: i64, archived: bool) -> iced::Task<crate::app::Message>
 {
+    if app.phases.fetch.pending()
+        || (archived && app.phases.confirm_archive != Some(id))
+        || !app.phases.items.iter().any(|phase| phase.id == id)
+    {
+        return iced::Task::none();
+    }
+    app.phases.archiving = true;
     let api = app.api.clone();
     iced::Task::perform(
         async move { api.phase_archive(id, archived).await },
@@ -150,7 +170,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
     let mut content = iced::widget::column![].spacing(14);
     let create =
         crate::ui::create_button(text.new_phase, crate::app::Message::Phases(Message::New));
-    if app.phases.items.is_empty() && !app.phases.loading && app.phases.error.is_none()
+    if app.phases.items.is_empty() && !app.phases.fetch.pending() && app.phases.error.is_none()
     {
         return crate::ui::welcome(app, text.empty, text.start_training, create);
     }
@@ -165,7 +185,7 @@ pub fn content(app: &crate::app::App) -> crate::ui::El<'_>
     {
         content = content.push(create);
     }
-    if app.phases.loading
+    if app.phases.fetch.pending()
     {
         content = content.push(crate::ui::loading(common.loading));
     }

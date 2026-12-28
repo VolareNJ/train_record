@@ -2,7 +2,7 @@
 pub struct State
 {
     pub data: Option<crate::model::Today>,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub error: Option<String>,
 }
 
@@ -24,6 +24,128 @@ impl State
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Status
+{
+    Completed,
+    Draft,
+    Untrained,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextKind
+{
+    Draft,
+    Untrained,
+}
+
+struct NextAction<'a>
+{
+    item: &'a crate::model::TodayItem,
+    kind: NextKind,
+}
+
+fn status(item: &crate::model::TodayItem) -> Status
+{
+    match item.last_record.as_ref()
+    {
+        Some(record) if record.completed => Status::Completed,
+        Some(_) => Status::Draft,
+        None => Status::Untrained,
+    }
+}
+
+fn grouped<'a>(
+    items: &'a [crate::model::TodayItem],
+) -> Vec<(&'a str, Vec<&'a crate::model::TodayItem>)>
+{
+    let mut groups: Vec<(&'a str, Vec<&'a crate::model::TodayItem>)> =
+        Vec::with_capacity(crate::weight::BODY_PARTS.len());
+    for item in items
+    {
+        match groups.iter_mut().find(|(part, _)| *part == item.body_part)
+        {
+            Some((_, group)) => group.push(item),
+            None => groups.push((&item.body_part, vec![item])),
+        }
+    }
+    groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
+    groups
+}
+
+fn next_action<'a>(groups: &[(&'a str, Vec<&'a crate::model::TodayItem>)])
+-> Option<NextAction<'a>>
+{
+    let mut untrained = None;
+    for item in groups.iter().flat_map(|(_, items)| items.iter().copied())
+    {
+        match status(item)
+        {
+            Status::Draft =>
+            {
+                return Some(NextAction {
+                    item,
+                    kind: NextKind::Draft,
+                });
+            },
+            Status::Untrained if untrained.is_none() =>
+            {
+                untrained = Some(item);
+            },
+            _ =>
+            {},
+        }
+    }
+    untrained.map(|item| NextAction {
+        item,
+        kind: NextKind::Untrained,
+    })
+}
+
+fn quick_row<'a>(
+    plan_id: i64,
+    next: Option<NextAction<'a>>,
+    text: crate::copy::today::Text,
+) -> crate::ui::El<'a>
+{
+    let Some(next) = next
+    else
+    {
+        return iced::widget::text(text.all_done)
+            .size(13)
+            .color(crate::style::SUCCESS)
+            .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
+            .into();
+    };
+    let (label, color) = match next.kind
+    {
+        NextKind::Draft => (text.resume, crate::style::WARN),
+        NextKind::Untrained => (text.next_up, crate::style::PRIMARY),
+    };
+    iced::widget::button(
+        iced::widget::row![
+            iced::widget::text(label)
+                .size(13)
+                .font(crate::style::bold())
+                .color(color),
+            iced::widget::text(next.item.exercise_name.as_str())
+                .size(15)
+                .font(crate::style::bold())
+                .color(crate::style::TEXT)
+                .width(iced::Length::Fill)
+                .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
+            crate::icon::Icon::Next.draw(16, color),
+        ]
+        .spacing(8)
+        .align_y(iced::Alignment::Center),
+    )
+    .width(iced::Length::Fill)
+    .padding([13, 12])
+    .style(crate::style::secondary_button)
+    .on_press(crate::app::Message::OpenRecord(plan_id, next.item.id))
+    .into()
+}
+
 #[derive(Debug, Clone)]
 pub enum Message
 {
@@ -37,25 +159,25 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
     {
         Message::Refresh =>
         {
-            app.today.loading = true;
             app.today.error = None;
             let api = app.api.clone();
-            iced::Task::perform(async move { api.today().await }, |result| {
+            let task = iced::Task::perform(async move { api.today().await }, |result| {
                 crate::app::Message::Today(Message::Loaded(result))
-            })
+            });
+            app.today.fetch.start(task)
         },
         Message::Loaded(result) => match result
         {
             Ok(today) =>
             {
-                app.today.loading = false;
+                app.today.fetch.finish();
                 app.today.error = None;
                 app.today.data = Some(today);
                 iced::Task::none()
             },
             Err(error) =>
             {
-                app.today.loading = false;
+                app.today.fetch.finish();
                 if matches!(error, crate::api::ApiError::Unauthorized)
                 {
                     crate::app::report_error(app, error)
@@ -74,7 +196,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
 {
     let text = crate::copy::today::text(app.lang);
     let common = crate::copy::common(app.lang);
-    if app.today.loading
+    if app.today.fetch.pending()
     {
         return crate::ui::loading(common.loading);
     }
@@ -146,6 +268,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         );
     };
 
+    let groups = grouped(&plan.items);
     let total = plan.items.len();
     let mut summary = iced::widget::column![date].spacing(12);
     if total == 0
@@ -157,11 +280,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         let completed = plan
             .items
             .iter()
-            .filter(|item| {
-                item.last_record
-                    .as_ref()
-                    .is_some_and(|record| record.completed)
-            })
+            .filter(|item| status(item) == Status::Completed)
             .count();
         summary = summary.push(
             iced::widget::row![
@@ -183,6 +302,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             .spacing(12)
             .align_y(iced::Alignment::Center),
         );
+        summary = summary.push(quick_row(plan.id, next_action(&groups), text));
     }
     let mut overview = iced::widget::column![crate::ui::hero_card(summary)].spacing(12);
     if !plan.note.trim().is_empty()
@@ -207,18 +327,6 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     )]
     .spacing(12);
 
-    let mut groups: Vec<(&str, Vec<&crate::model::TodayItem>)> =
-        Vec::with_capacity(crate::weight::BODY_PARTS.len());
-    for item in &plan.items
-    {
-        match groups.iter_mut().find(|(part, _)| *part == item.body_part)
-        {
-            Some((_, items)) => items.push(item),
-            None => groups.push((&item.body_part, vec![item])),
-        }
-    }
-    groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
-
     for (part, items) in groups
     {
         content = content.push(crate::ui::group_label(crate::i18n::part_label(
@@ -226,11 +334,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         )));
         for item in items
         {
-            let (label, color) = match item.last_record.as_ref()
+            let (label, color) = match status(item)
             {
-                Some(record) if record.completed => (text.trained, crate::style::SUCCESS),
-                Some(_) => (text.draft, crate::style::WARN),
-                None => (text.untrained, crate::style::MUTED),
+                Status::Completed => (text.trained, crate::style::SUCCESS),
+                Status::Draft => (text.draft, crate::style::WARN),
+                Status::Untrained => (text.untrained, crate::style::MUTED),
             };
             let plan_line = format!(
                 "{} {}",
@@ -332,4 +440,98 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         },
     )));
     crate::ui::split(app, overview, content)
+}
+
+#[cfg(test)]
+mod tests
+{
+    fn item(id: i64, body_part: &str, completed: Option<bool>) -> crate::model::TodayItem
+    {
+        let last_record = completed.map(|completed| {
+            serde_json::json!({
+                "id": id * 10,
+                "record_date": "2026-06-03",
+                "weight": 60.0,
+                "sets": 3,
+                "reps": 8,
+                "rest": 90,
+                "feeling": "",
+                "strategy": "",
+                "completed": completed,
+                "mode": "bar",
+                "key_points": ""
+            })
+        });
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "exercise_id": id,
+            "exercise_name": format!("exercise-{id}"),
+            "body_part": body_part,
+            "default_mode": "bar",
+            "bar_weight": 20.0,
+            "default_unit": "kg",
+            "default_key_points": "",
+            "last_record": last_record
+        }))
+        .unwrap()
+    }
+
+    fn next(items: &[crate::model::TodayItem]) -> Option<(i64, super::NextKind)>
+    {
+        let groups = super::grouped(items);
+        super::next_action(&groups).map(|next| (next.item.id, next.kind))
+    }
+
+    #[test]
+    fn next_action_prefers_first_draft_in_screen_order()
+    {
+        let items = [
+            item(1, "胸", None),
+            item(2, "胸", Some(false)),
+            item(3, "腿", None),
+            item(4, "腿", Some(false)),
+        ];
+        assert_eq!(next(&items), Some((4, super::NextKind::Draft)));
+        let drafts_across_groups = [
+            item(1, "胸", Some(false)),
+            item(2, "背", Some(false)),
+            item(3, "腿", Some(true)),
+        ];
+        assert_eq!(
+            next(&drafts_across_groups),
+            Some((2, super::NextKind::Draft))
+        );
+    }
+
+    #[test]
+    fn untrained_fallback_follows_screen_order_after_completed()
+    {
+        let items = [
+            item(1, "胸", None),
+            item(2, "胸", Some(true)),
+            item(3, "腿", None),
+            item(4, "腿", Some(true)),
+        ];
+        assert_eq!(next(&items), Some((3, super::NextKind::Untrained)));
+        let skipped_first_group = [
+            item(1, "胸", None),
+            item(2, "胸", None),
+            item(3, "腿", Some(true)),
+        ];
+        assert_eq!(
+            next(&skipped_first_group),
+            Some((1, super::NextKind::Untrained))
+        );
+    }
+
+    #[test]
+    fn completed_and_empty_plans_have_no_next_action()
+    {
+        assert!(super::grouped(&[]).is_empty());
+        assert_eq!(next(&[]), None);
+        let done = [item(1, "胸", Some(true)), item(2, "腿", Some(true))];
+        assert_eq!(next(&done), None);
+        let single_done = [item(1, "腿", Some(true))];
+        assert_eq!(next(&single_done), None);
+    }
 }

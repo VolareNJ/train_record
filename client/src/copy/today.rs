@@ -17,6 +17,9 @@ pub struct Text
     pub progress: &'static str,
     pub today_plan: &'static str,
     pub manage_plan: &'static str,
+    pub resume: &'static str,
+    pub next_up: &'static str,
+    pub all_done: &'static str,
 }
 
 pub fn text(lang: crate::i18n::Lang) -> Text
@@ -40,13 +43,16 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             progress: "已完成动作",
             today_plan: "今日计划",
             manage_plan: "管理计划",
+            resume: "继续记录",
+            next_up: "待练",
+            all_done: "今日动作已全部完成",
         },
         crate::i18n::Lang::En => Text {
             phase_missing: "No active phase",
             phase_missing_hint: "Create or activate a phase to plan your daily workouts.",
             plan_missing: "No plan for today",
             plan_missing_hint: "Pick a template or arrange today's exercises",
-            create_plan: "Plan today’s workout",
+            create_plan: "Plan today's workout",
             trained: "Completed",
             draft: "Logged",
             untrained: "Not trained",
@@ -58,6 +64,9 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             progress: "Exercises completed",
             today_plan: "Today's plan",
             manage_plan: "Manage plan",
+            resume: "Continue",
+            next_up: "Up next",
+            all_done: "All exercises completed",
         },
     }
 }

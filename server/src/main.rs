@@ -303,7 +303,12 @@ async fn main()
         // 生产部署时根目录的 sw.js 要和二进制一起拷。
         .route(
             "/sw.js",
-            axum::routing::get_service(tower_http::services::ServeFile::new("sw.js")),
+            axum::routing::get_service(tower_http::services::ServeFile::new("sw.js")).layer(
+                tower_http::set_header::SetResponseHeaderLayer::overriding(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-cache"),
+                ),
+            ),
         )
         // 【M7 修订：静态资源加 Cache-Control: no-cache】
         // 之前 ServeDir 不带 Cache-Control 头 → 浏览器"启发式缓存"坑：
@@ -319,7 +324,7 @@ async fn main()
                     axum::http::header::CACHE_CONTROL,
                     axum::http::HeaderValue::from_static("no-cache"),
                 ))
-                .service(tower_http::services::ServeDir::new("static")),
+                .service(tower_http::services::ServeDir::new("static").precompressed_gzip()),
         )
         .route(
             "/phases",

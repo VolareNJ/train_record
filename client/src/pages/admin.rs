@@ -5,7 +5,7 @@ pub struct State
     pub username: String,
     pub password: String,
     pub is_admin: bool,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub saving: bool,
     pub error: Option<String>,
     pub success: Option<String>,
@@ -25,28 +25,32 @@ pub enum Message
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
+    if app.admin.saving && !matches!(message, Message::Created(_) | Message::Loaded(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Refresh =>
         {
-            app.admin.loading = true;
             app.admin.error = None;
             let api = app.api.clone();
-            iced::Task::perform(async move { api.admin_users().await }, |result| {
+            let task = iced::Task::perform(async move { api.admin_users().await }, |result| {
                 crate::app::Message::Admin(Message::Loaded(result))
-            })
+            });
+            app.admin.fetch.start(task)
         },
         Message::Loaded(result) => match result
         {
             Ok(users) =>
             {
-                app.admin.loading = false;
+                app.admin.fetch.finish();
                 app.admin.users = users;
                 iced::Task::none()
             },
             Err(error) =>
             {
-                app.admin.loading = false;
+                app.admin.fetch.finish();
                 crate::app::report_error(app, error)
             },
         },
@@ -118,11 +122,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let common = crate::copy::common(app.lang);
     let mut content = iced::widget::column![].spacing(12);
     content = content.push(crate::ui::section_title(text.users));
-    if app.admin.loading
+    if app.admin.fetch.pending()
     {
         content = content.push(crate::ui::loading(common.loading));
     }
-    if app.admin.users.is_empty() && !app.admin.loading
+    if app.admin.users.is_empty() && !app.admin.fetch.pending()
     {
         content = content.push(crate::ui::muted(text.no_users));
     }

@@ -76,6 +76,10 @@ pub enum Message
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
     let text = crate::copy::library::text(app.lang);
+    if app.exercise_form.saving && !matches!(message, Message::Saved(_) | Message::Deleted(_))
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Name(value) =>
@@ -170,11 +174,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             Ok(_) =>
             {
                 app.exercise_form.saving = false;
-                app.library.filter = None;
+                app.library.reset_filter();
                 app.today.data = None;
                 app.route = crate::app::Nav::Home(crate::app::Tab::Library);
                 app.tab = crate::app::Tab::Library;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                app.notify(crate::app::Notice::Saved);
                 crate::pages::library::update(app, crate::pages::library::Message::Refresh)
             },
             Err(error) =>
@@ -198,6 +202,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::DeleteConfirmed(id) =>
         {
+            if !app.exercise_form.confirm_delete || app.exercise_form.id != Some(id)
+            {
+                return iced::Task::none();
+            }
+            app.exercise_form.saving = true;
             let api = app.api.clone();
             iced::Task::perform(async move { api.exercise_delete(id).await }, |result| {
                 crate::app::Message::ExerciseForm(Message::Deleted(result))
@@ -208,18 +217,21 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.exercise_form.confirm_delete = false;
             iced::Task::none()
         },
-        Message::Deleted(result) => match result
+        Message::Deleted(result) =>
         {
-            Ok(_) =>
+            app.exercise_form.saving = false;
+            match result
             {
-                app.exercise_form.confirm_delete = false;
-                app.library.filter = None;
-                app.route = crate::app::Nav::Home(crate::app::Tab::Library);
-                app.tab = crate::app::Tab::Library;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
-                crate::pages::library::update(app, crate::pages::library::Message::Refresh)
-            },
-            Err(error) => crate::app::report_error(app, error),
+                Ok(_) =>
+                {
+                    app.exercise_form.confirm_delete = false;
+                    app.route = crate::app::Nav::Home(crate::app::Tab::Library);
+                    app.tab = crate::app::Tab::Library;
+                    app.notify(crate::app::Notice::Deleted);
+                    crate::pages::library::update(app, crate::pages::library::Message::Refresh)
+                },
+                Err(error) => crate::app::report_error(app, error),
+            }
         },
     }
 }
@@ -333,22 +345,12 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     content = content
         .push(
             iced::widget::row![
-                crate::ui::text_field(
-                    text.default_sets,
-                    "3",
-                    &state.sets,
-                    |value| crate::app::Message::ExerciseForm(Message::Sets(value)),
-                    crate::keyboard::Kind::Integer,
-                )
-                .width(iced::Length::Fill),
-                crate::ui::text_field(
-                    text.default_reps,
-                    "8",
-                    &state.reps,
-                    |value| crate::app::Message::ExerciseForm(Message::Reps(value)),
-                    crate::keyboard::Kind::Integer,
-                )
-                .width(iced::Length::Fill),
+                crate::ui::load::counter(text.default_sets, "3", &state.sets, 1, |value| {
+                    crate::app::Message::ExerciseForm(Message::Sets(value))
+                },),
+                crate::ui::load::counter(text.default_reps, "8", &state.reps, 1, |value| {
+                    crate::app::Message::ExerciseForm(Message::Reps(value))
+                },),
             ]
             .spacing(10),
         )
@@ -380,9 +382,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     crate::ui::action_row([
                         crate::ui::danger_button(
                             common.yes,
-                            crate::app::Message::ExerciseForm(Message::DeleteConfirmed(
-                                state.id.unwrap_or(0),
-                            )),
+                            crate::app::Message::ExerciseForm(Message::DeleteConfirmed(id)),
                         ),
                         crate::ui::secondary_button(
                             common.no,

@@ -51,11 +51,13 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         Message::Reveal =>
         {
             app.login.reveal_password = !app.login.reveal_password;
-            iced::Task::none()
+            #[cfg(target_arch = "wasm32")]
+            crate::keyboard::focus_input(crate::keyboard::Kind::Password as u8);
+            iced::widget::operation::focus("login-password")
         },
         Message::Submit =>
         {
-            if app.login.loading
+            if app.login.loading || app.login.checking
             {
                 return iced::Task::none();
             }
@@ -128,12 +130,7 @@ fn credential<'a>(app: &'a crate::app::App, password: bool) -> crate::ui::El<'a>
     };
     let input = iced::widget::text_input(placeholder, value)
         .secure(password && !state.reveal_password)
-        .padding(iced::Padding {
-            left: 46.0,
-            right: if password { 50.0 } else { 14.0 },
-            top: 15.0,
-            bottom: 15.0,
-        })
+        .padding([15, 14])
         .size(16)
         .style(crate::keyboard::appearance(
             if password
@@ -144,6 +141,7 @@ fn credential<'a>(app: &'a crate::app::App, password: bool) -> crate::ui::El<'a>
             {
                 crate::keyboard::Kind::Username
             },
+            label,
         ))
         .on_input(move |value| {
             crate::app::Message::Login(
@@ -167,12 +165,15 @@ fn credential<'a>(app: &'a crate::app::App, password: bool) -> crate::ui::El<'a>
                 crate::app::Message::TabFocus(false)
             },
         );
-    let mut field = iced::widget::stack![
-        input,
-        iced::widget::container(icon.draw(20, crate::style::MUTED))
-            .center_x(46)
-            .center_y(iced::Length::Fill),
-    ];
+    let mut field = iced::widget::row![if password
+    {
+        input.id("login-password")
+    }
+    else
+    {
+        input
+    }]
+    .spacing(8);
     if password
     {
         let eye = if state.reveal_password
@@ -184,21 +185,21 @@ fn credential<'a>(app: &'a crate::app::App, password: bool) -> crate::ui::El<'a>
             crate::icon::Icon::Eye
         };
         field = field.push(
-            iced::widget::container(
-                iced::widget::button(
-                    iced::widget::container(eye.draw(20, crate::style::MUTED))
-                        .center_x(48)
-                        .center_y(iced::Length::Fill),
-                )
-                .padding(0)
-                .style(crate::style::ghost_button)
-                .on_press(crate::app::Message::Login(Message::Reveal)),
+            iced::widget::button(
+                iced::widget::container(eye.draw(20, crate::style::TEXT)).center(51),
             )
-            .align_right(iced::Length::Fill),
+            .padding(0)
+            .style(crate::style::secondary_button)
+            .on_press(crate::app::Message::Login(Message::Reveal)),
         );
     }
     iced::widget::column![
-        iced::widget::text(label).size(15).color(crate::style::TEXT),
+        iced::widget::row![
+            icon.draw(16, crate::style::MUTED),
+            iced::widget::text(label).size(15).color(crate::style::TEXT)
+        ]
+        .align_y(iced::Alignment::Center)
+        .spacing(7),
         field,
     ]
     .spacing(8)
@@ -327,8 +328,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     else if wide
     {
         iced::widget::row![
-            iced::widget::container(crate::icon::dumbbell((height - 80.0).clamp(210.0, 430.0)))
-                .width(iced::Length::FillPortion(6)),
+            iced::widget::container(crate::ui::backdrop::equipment(
+                (height - 80.0).clamp(210.0, 430.0),
+                app.reduce_motion,
+            ))
+            .width(iced::Length::FillPortion(6)),
             iced::widget::container(form(app))
                 .width(iced::Length::FillPortion(5))
                 .max_width(444),
@@ -345,7 +349,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
         else
         {
-            crate::icon::dumbbell((height - 484.0).clamp(88.0, 228.0)).into()
+            crate::ui::backdrop::equipment((height - 484.0).clamp(88.0, 228.0), app.reduce_motion)
         };
         iced::widget::column![graphic, form(app)]
             .spacing(if height < 560.0 { 0 } else { 12 })
@@ -380,6 +384,5 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     ])
     .width(iced::Length::Fill)
     .height(iced::Length::Fill)
-    .style(crate::style::app_background)
     .into()
 }

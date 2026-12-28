@@ -12,7 +12,7 @@ pub struct State
     pub plans: Vec<crate::model::Plan>,
     pub templates: Vec<crate::model::Template>,
     pub exercises: Vec<crate::model::Exercise>,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub error: Option<String>,
     pub confirm_delete: Option<i64>,
     pub deleting: bool,
@@ -39,7 +39,7 @@ impl Default for State
             plans: Vec::new(),
             templates: Vec::new(),
             exercises: Vec::new(),
-            loading: false,
+            fetch: super::Fetch::default(),
             error: None,
             confirm_delete: None,
             deleting: false,
@@ -72,30 +72,43 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
     {
         return iced::Task::none();
     }
+    if app.plans.fetch.pending()
+        && matches!(
+            message,
+            Message::Edit(_)
+                | Message::Delete(_)
+                | Message::DeleteConfirmed(_)
+                | Message::FromTemplate(_)
+        )
+    {
+        return iced::Task::none();
+    }
     match message
     {
         Message::Refresh =>
         {
-            app.plans.loading = true;
             app.plans.error = None;
             let api = app.api.clone();
             let phase_id = app.plans.phase_id;
-            iced::Task::perform(
+            let task = iced::Task::perform(
                 async move {
-                    let plans = api.plans(phase_id, None).await?;
-                    let templates = api.templates(phase_id).await?;
-                    let exercises = api.exercises(None).await?;
-                    Ok((plans, templates, exercises))
+                    iced::futures::future::try_join3(
+                        api.plans(phase_id, None),
+                        api.templates(phase_id),
+                        api.exercises(None),
+                    )
+                    .await
                 },
                 move |result| crate::app::Message::Plans(Message::Loaded(phase_id, result)),
-            )
+            );
+            app.plans.fetch.start(task)
         },
         Message::Loaded(id, _) if id != app.plans.phase_id => iced::Task::none(),
         Message::Loaded(_, result) => match result
         {
             Ok((plans, templates, exercises)) =>
             {
-                app.plans.loading = false;
+                app.plans.fetch.finish();
                 app.plans.error = None;
                 app.plans.plans = plans;
                 app.plans.templates = templates;
@@ -104,7 +117,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             },
             Err(error) =>
             {
-                app.plans.loading = false;
+                app.plans.fetch.finish();
                 if matches!(error, crate::api::ApiError::Unauthorized)
                 {
                     crate::app::report_error(app, error)
@@ -162,7 +175,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 {
                     app.plans.confirm_delete = None;
                     app.today.data = None;
-                    app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                    app.notify(crate::app::Notice::Deleted);
                     crate::app::navigate(app, crate::app::Nav::Plans)
                 },
                 Err(error) => crate::app::report_error(app, error),
@@ -238,7 +251,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             crate::copy::phase::text(app.lang).archived_hint,
         ));
     }
-    else if !app.plans.loading && app.plans.error.is_none()
+    else if !app.plans.fetch.pending() && app.plans.error.is_none()
     {
         content = content.push(crate::ui::create_button(
             text.new_plan,
@@ -280,7 +293,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .spacing(6),
     ));
 
-    if app.plans.loading
+    if app.plans.fetch.pending()
     {
         content = content.push(crate::ui::loading(common.loading));
     }
@@ -317,7 +330,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             ));
         }
     }
-    if app.plans.plans.is_empty() && !app.plans.loading && app.plans.error.is_none()
+    if app.plans.plans.is_empty() && !app.plans.fetch.pending() && app.plans.error.is_none()
     {
         content = content.push(crate::ui::muted(text.empty));
         if app.plans.templates.is_empty()

@@ -17,6 +17,13 @@ pub struct Text
     pub export_csv: &'static str,
     pub export_json: &'static str,
     pub backup_hint: &'static str,
+    pub restore_hint: &'static str,
+    pub restore_prompt: &'static str,
+    pub select_file: &'static str,
+    pub cancel: &'static str,
+    pub restoring: &'static str,
+    pub restored: &'static str,
+    pub restore_failed: &'static str,
 }
 
 pub fn text(lang: crate::i18n::Lang) -> Text
@@ -39,7 +46,14 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             upload_db: "上传恢复数据库",
             export_csv: "导出 CSV",
             export_json: "导出 JSON",
-            backup_hint: "上传恢复会自动备份当前数据库；下载与导出使用浏览器登录态。",
+            backup_hint: "数据库包含全部账号。CSV 与 JSON 仅导出当前账号训练记录。",
+            restore_hint: "以 .db 文件替换全部账号数据。恢复前服务器会自动备份。",
+            restore_prompt: "选定文件后立即恢复，是否继续？",
+            select_file: "选择文件",
+            cancel: "取消",
+            restoring: "等待文件或恢复结果",
+            restored: "数据已恢复，请重新加载以核验登录状态。",
+            restore_failed: "未能恢复，请检查文件与网络连接。",
         },
         crate::i18n::Lang::En => Text {
             title: "Users",
@@ -57,7 +71,14 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             upload_db: "Restore database",
             export_csv: "Export CSV",
             export_json: "Export JSON",
-            backup_hint: "Restore backs up the current database first. Download/export uses the browser session.",
+            backup_hint: "The database includes all accounts. CSV and JSON only include your training records.",
+            restore_hint: "A .db file will replace all accounts and records. The server saves a backup first.",
+            restore_prompt: "Restoring starts as soon as you choose a file. Continue?",
+            select_file: "Choose file",
+            cancel: "Cancel",
+            restoring: "Waiting for a file or restore result",
+            restored: "Database restored. Reload to check your session.",
+            restore_failed: "Restore failed. Check the file and your connection.",
         },
     }
 }

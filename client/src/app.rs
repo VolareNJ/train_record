@@ -28,11 +28,23 @@ pub enum Nav
     Backup,
 }
 
+impl Nav
+{
+    fn shows_trend(self) -> bool
+    {
+        matches!(
+            self,
+            Self::Record | Self::ExerciseDetail | Self::ExerciseForm | Self::ExerciseStats
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub enum Message
 {
     WindowResized(iced::Size),
     TabFocus(bool),
+    Dismiss(iced::time::Instant),
     BootChecked(Result<crate::model::User, crate::api::ApiError>),
     ToggleLang,
     SetLang(crate::i18n::Lang),
@@ -44,7 +56,7 @@ pub enum Message
     OpenDay(String),
     OpenStats(i64, String),
     Logout,
-    LoggedOut,
+    LoggedOut(Result<(), crate::api::ApiError>),
     Login(crate::pages::login::Message),
     Today(crate::pages::today::Message),
     Record(crate::pages::record::Message),
@@ -65,14 +77,38 @@ pub enum Message
     OpenUrl(String),
 }
 
+pub enum Notice
+{
+    Saved,
+    Completed,
+    Deleted,
+    Error(String),
+}
+
+impl Notice
+{
+    pub fn label(&self, lang: crate::i18n::Lang) -> &str
+    {
+        let common = crate::copy::common(lang);
+        match self
+        {
+            Self::Saved => common.saved,
+            Self::Completed => common.completed,
+            Self::Deleted => common.deleted,
+            Self::Error(message) => message,
+        }
+    }
+}
+
 pub struct App
 {
     pub lang: crate::i18n::Lang,
+    pub reduce_motion: bool,
     pub window_size: iced::Size,
     pub api: crate::api::Api,
     pub route: Nav,
     pub tab: Tab,
-    pub toast: Option<String>,
+    pub notice: Option<(Notice, iced::time::Instant)>,
     pub user: Option<crate::model::User>,
     pub login: crate::pages::login::State,
     pub today: crate::pages::today::State,
@@ -95,6 +131,13 @@ pub struct App
 
 impl App
 {
+    pub fn notify(&mut self, notice: Notice)
+    {
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::announce(notice.label(self.lang));
+        self.notice = Some((notice, iced::time::Instant::now()));
+    }
+
     fn submitting(&self) -> bool
     {
         match self.route
@@ -105,6 +148,10 @@ impl App
             Nav::Plans => self.plans.deleting,
             Nav::TemplateForm => self.template_form.saving,
             Nav::PhaseForm => self.phase_form.saving,
+            Nav::Home(Tab::Library) => self.library.deleting,
+            Nav::Home(Tab::Training) => self.phases.archiving,
+            Nav::Templates => self.templates.saving,
+            Nav::AdminUsers => self.admin.saving,
             _ => false,
         }
     }
@@ -160,11 +207,12 @@ pub fn boot() -> (App, iced::Task<Message>)
     let api_for_task = api.clone();
     let app = App {
         lang,
+        reduce_motion: crate::platform::load_reduce_motion(),
         window_size: iced::Size::new(390.0, 844.0),
         api,
         route: Nav::Login,
         tab: Tab::Dashboard,
-        toast: None,
+        notice: None,
         user: None,
         login: crate::pages::login::State::new(),
         today: crate::pages::today::State::default(),
@@ -191,6 +239,7 @@ pub fn boot() -> (App, iced::Task<Message>)
 pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
 {
     let previous = app.route;
+    let current_notice = app.notice.as_ref().map(|(_, at)| *at);
     let task = dispatch(app, message);
     if previous == app.route
     {
@@ -198,12 +247,24 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
     }
     else
     {
+        if let Some(created) = current_notice
+        {
+            dismiss(app, created);
+        }
         app.library.confirm_delete = None;
         app.record.confirm_delete = false;
         app.exercise_form.confirm_delete = false;
         app.plans.confirm_delete = None;
         app.templates.confirm_delete = None;
         app.phases.confirm_archive = None;
+        if matches!(app.backup, crate::pages::backup::State::Confirm)
+        {
+            app.backup = crate::pages::backup::State::Idle;
+        }
+        if previous.shows_trend() && !app.route.shows_trend()
+        {
+            app.stats = crate::pages::stats::State::default();
+        }
         #[cfg(target_arch = "wasm32")]
         crate::keyboard::clear_input();
         iced::Task::batch([
@@ -216,22 +277,51 @@ pub fn update(app: &mut App, message: Message) -> iced::Task<Message>
     }
 }
 
+fn dismiss(app: &mut App, created: iced::time::Instant)
+{
+    if app.notice.take_if(|(_, at)| *at == created).is_some()
+    {
+        #[cfg(target_arch = "wasm32")]
+        crate::platform::announce("");
+    }
+}
+
 fn dispatch(app: &mut App, message: Message) -> iced::Task<Message>
 {
-    if app.submitting()
-        && matches!(
+    if app.route == Nav::Login
+        && !matches!(
             message,
-            Message::Tab(_) | Message::Nav(_) | Message::OpenStats(..)
+            Message::BootChecked(_)
+                | Message::LoggedOut(_)
+                | Message::Login(_)
+                | Message::WindowResized(_)
+                | Message::TabFocus(_)
+                | Message::ToggleLang
+                | Message::SetLang(_)
+                | Message::Dismiss(_)
         )
     {
         return iced::Task::none();
     }
-    if !matches!(message, Message::WindowResized(_))
+    if app.submitting()
+        && matches!(
+            message,
+            Message::Tab(_)
+                | Message::Nav(_)
+                | Message::OpenStats(..)
+                | Message::OpenPlans(..)
+                | Message::OpenNewPlan(..)
+        )
     {
-        app.toast = None;
+        return iced::Task::none();
     }
     match message
     {
+        Message::Dismiss(created) =>
+        {
+            dismiss(app, created);
+            iced::Task::none()
+        },
         Message::WindowResized(size) =>
         {
             let previous = std::mem::replace(&mut app.window_size, size);
@@ -285,7 +375,15 @@ fn dispatch(app: &mut App, message: Message) -> iced::Task<Message>
         Message::OpenDay(date) => open_day(app, date),
         Message::OpenStats(id, name) => open_stats(app, id, name),
         Message::Logout => sign_out(app),
-        Message::LoggedOut => iced::Task::none(),
+        Message::LoggedOut(result) =>
+        {
+            app.login.checking = false;
+            if result.is_err()
+            {
+                app.login.error = Some(crate::copy::login::text(app.lang).logout_failed.into());
+            }
+            iced::Task::none()
+        },
         Message::Login(message) => crate::pages::login::update(app, message),
         Message::Today(message) => crate::pages::today::update(app, message),
         Message::Record(message) => crate::pages::record::update(app, message),
@@ -316,6 +414,8 @@ fn on_boot_checked(
     result: Result<crate::model::User, crate::api::ApiError>,
 ) -> iced::Task<Message>
 {
+    #[cfg(target_arch = "wasm32")]
+    crate::platform::ready(!matches!(result, Err(crate::api::ApiError::Network(_))));
     match result
     {
         Ok(user) =>
@@ -437,7 +537,7 @@ pub fn open_record(app: &mut App, plan_id: i64, item_id: i64) -> iced::Task<Mess
     }
     else
     {
-        app.toast = Some(crate::copy::common(app.lang).unknown.to_string());
+        app.notify(Notice::Error(crate::copy::common(app.lang).unknown.into()));
         iced::Task::none()
     }
 }
@@ -446,7 +546,6 @@ pub fn open_day(app: &mut App, date: String) -> iced::Task<Message>
 {
     app.day.date = date;
     app.day.records.clear();
-    app.day.loading = true;
     app.day.error = None;
     app.route = Nav::Day;
     crate::pages::day::update(app, crate::pages::day::Message::Refresh)
@@ -456,7 +555,14 @@ pub fn open_stats(app: &mut App, id: i64, name: String) -> iced::Task<Message>
 {
     let origin = app.route;
     app.route = Nav::ExerciseStats;
-    let task = crate::pages::stats::load(app, id);
+    let task = if app.stats.reusable(id)
+    {
+        iced::Task::none()
+    }
+    else
+    {
+        crate::pages::stats::load(app, id)
+    };
     app.stats.back = Some(origin);
     app.stats.name = name;
     task
@@ -468,16 +574,13 @@ pub fn report_error(app: &mut App, error: crate::api::ApiError) -> iced::Task<Me
     {
         crate::api::ApiError::Unauthorized =>
         {
-            app.user = None;
-            app.route = Nav::Login;
-            crate::platform::clear_token();
-            app.login = crate::pages::login::State::new();
+            clear_session(app);
             app.login.checking = false;
             iced::Task::none()
         },
         other =>
         {
-            app.toast = Some(other.to_string());
+            app.notify(Notice::Error(other.to_string()));
             iced::Task::none()
         },
     }
@@ -503,23 +606,30 @@ pub fn reset_data(app: &mut App)
     app.backup = crate::pages::backup::State::default();
 }
 
-fn sign_out(app: &mut App) -> iced::Task<Message>
+fn clear_session(app: &mut App)
 {
-    let api = app.api.clone();
     app.user = None;
     reset_data(app);
     app.route = Nav::Login;
     app.tab = Tab::Dashboard;
     app.login = crate::pages::login::State::new();
-    app.login.checking = false;
     crate::platform::clear_token();
     app.api = crate::api::Api::new(crate::platform::base_url(), None);
-    iced::Task::perform(async move { api.logout().await }, |_| Message::LoggedOut)
+}
+
+fn sign_out(app: &mut App) -> iced::Task<Message>
+{
+    let api = app.api.clone();
+    clear_session(app);
+    iced::Task::perform(
+        async move { api.logout().await.map(drop) },
+        Message::LoggedOut,
+    )
 }
 
 pub fn view(app: &App) -> crate::ui::El<'_>
 {
-    match app.route
+    let page = match app.route
     {
         Nav::Login => crate::pages::login::view(app),
         Nav::Home(_) => view_home(app),
@@ -535,7 +645,8 @@ pub fn view(app: &App) -> crate::ui::El<'_>
         Nav::Day => crate::pages::day::view(app),
         Nav::AdminUsers => crate::pages::admin::view(app),
         Nav::Backup => crate::pages::backup::view(app),
-    }
+    };
+    crate::ui::backdrop::stage(page)
 }
 
 fn view_home(app: &App) -> crate::ui::El<'_>

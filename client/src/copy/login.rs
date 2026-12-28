@@ -11,6 +11,7 @@ pub struct Text
     pub hint: &'static str,
     pub remember: &'static str,
     pub invalid: &'static str,
+    pub logout_failed: &'static str,
 }
 
 pub fn text(lang: crate::i18n::Lang) -> Text
@@ -28,6 +29,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             hint: "请用管理员所授账号登录",
             remember: "登录状态保留三十天",
             invalid: "用户名或密码有误",
+            logout_failed: "未能确认退出，浏览器登录状态可能仍有效。",
         },
         crate::i18n::Lang::En => Text {
             title: "Sign in to Train Record",
@@ -40,6 +42,7 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             hint: "Use the account provided by your administrator.",
             remember: "Stay signed in for 30 days",
             invalid: "Incorrect username or password",
+            logout_failed: "Sign-out could not be confirmed. Your browser session may still be active.",
         },
     }
 }

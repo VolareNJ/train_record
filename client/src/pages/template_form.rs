@@ -8,7 +8,7 @@ pub struct State
     pub selected: Vec<i64>,
     changed_items: bool,
     pub exercises: Vec<crate::model::Exercise>,
-    pub filter: Option<String>,
+    pub browse: crate::ui::exercises::Browse,
     pub saving: bool,
     pub error: Option<String>,
 }
@@ -25,7 +25,7 @@ impl State
             selected: Vec::new(),
             changed_items: false,
             exercises: exercises.to_vec(),
-            filter: None,
+            browse: crate::ui::exercises::Browse::default(),
             saving: false,
             error: None,
         }
@@ -46,7 +46,7 @@ impl State
             selected: template.items.iter().map(|item| item.exercise_id).collect(),
             changed_items: false,
             exercises: exercises.to_vec(),
-            filter: None,
+            browse: crate::ui::exercises::Browse::default(),
             saving: false,
             error: None,
         }
@@ -57,7 +57,7 @@ impl State
 pub enum Message
 {
     Name(String),
-    Filter(String),
+    Browse(crate::ui::exercises::Change),
     Toggle(i64, bool),
     Pick(String),
     Move(usize, isize),
@@ -80,17 +80,9 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             app.template_form.name = value;
             iced::Task::none()
         },
-        Message::Filter(value) =>
+        Message::Browse(change) =>
         {
-            let text = crate::copy::template::text(app.lang);
-            app.template_form.filter = if value == text.all_parts
-            {
-                None
-            }
-            else
-            {
-                Some(crate::i18n::part_code(app.lang, &value))
-            };
+            app.template_form.browse.apply(app.lang, change);
             iced::Task::none()
         },
         Message::Toggle(id, checked) =>
@@ -218,7 +210,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.template_form.saving = false;
                 app.route = crate::app::Nav::Templates;
-                app.toast = Some(crate::copy::common(app.lang).saved.to_string());
+                app.notify(crate::app::Notice::Saved);
                 crate::pages::templates::update(app, crate::pages::templates::Message::Refresh)
             },
             Err(error) =>
@@ -254,36 +246,39 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         ),
     ]
     .spacing(10);
-    let filter = |value| crate::app::Message::TemplateForm(Message::Filter(value));
+    let change = |change: crate::ui::exercises::Change| {
+        crate::app::Message::TemplateForm(Message::Browse(change))
+    };
     if state.id.is_none()
     {
         content = content.push(crate::ui::exercises::checklist(
             app.lang,
             &state.exercises,
             &state.selected,
-            state.filter.as_deref(),
-            filter,
+            &state.browse,
+            change,
             |id, checked| crate::app::Message::TemplateForm(Message::Toggle(id, checked)),
         ));
     }
     else
     {
+        let browse = &state.browse;
         content = content.push(crate::ui::exercises::filter(
             app.lang,
             &state.exercises,
-            state.filter.as_deref(),
-            filter,
+            browse.part.as_deref(),
+            move |value| change(crate::ui::exercises::Change::Part(value)),
         ));
-        let options: Vec<String> = state
-            .exercises
-            .iter()
-            .filter(|exercise| {
-                state
-                    .filter
-                    .as_deref()
-                    .is_none_or(|part| part == exercise.body_part)
-                    && !state.selected.contains(&exercise.id)
-            })
+        if state.exercises.len() > crate::ui::exercises::PAGE
+        {
+            content = content.push(crate::ui::exercises::search(
+                app.lang,
+                &browse.query,
+                move |query| change(crate::ui::exercises::Change::Query(query)),
+            ));
+        }
+        let options: Vec<String> = browse
+            .candidates(&state.exercises, |id| state.selected.contains(&id))
             .map(|exercise| exercise.name.clone())
             .collect();
         content = content

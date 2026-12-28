@@ -8,10 +8,22 @@ async fn request(
     expected: u16,
 ) -> serde_json::Value
 {
+    request_with_cookie(app, method, path, body, expected, "session=sample").await
+}
+
+async fn request_with_cookie(
+    app: &mut axum::Router,
+    method: &str,
+    path: &str,
+    body: serde_json::Value,
+    expected: u16,
+    cookie: &str,
+) -> serde_json::Value
+{
     let req = axum::http::Request::builder()
         .method(method)
         .uri(path)
-        .header(axum::http::header::COOKIE, "session=sample")
+        .header(axum::http::header::COOKIE, cookie)
         .header(axum::http::header::CONTENT_TYPE, "application/json")
         .body(axum::body::Body::from(body.to_string()))
         .unwrap();
@@ -141,4 +153,205 @@ async fn dashboard_today_and_history_scope_dates_and_completed_references()
     assert_eq!(template["items"][1]["plan_sets"], 4);
     assert_eq!(template["items"][1]["plan_reps"], 9);
     assert!(template["items"][0]["plan_sets"].is_null());
+}
+
+#[tokio::test]
+async fn record_writes_scope_to_local_today_and_isolate_users()
+{
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::migrate!("./migrations").run(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO users (id, username, password_hash) VALUES (1, 'first', ''), (2, 'other', '');
+         INSERT INTO sessions (user_id, token, expires_at) VALUES
+            (1, 'sample', datetime('now', '+1 day')),
+            (2, 'other_token', datetime('now', '+1 day'));
+         INSERT INTO phases (id, user_id, name, archived) VALUES (1, 1, 'A', 0), (2, 2, 'B', 0);
+         INSERT INTO exercises (id, user_id, name, body_part, sort_order) VALUES
+            (1, 1, 'press', 'chest', 1),
+            (2, 2, 'row', 'back', 1);
+         INSERT INTO plans (id, phase_id, date) VALUES (1, 1, date('now','localtime'));
+         INSERT INTO plan_items (id, plan_id, exercise_id) VALUES (1, 1, 1);
+         INSERT INTO records (id, plan_item_id, exercise_id, record_date, weight, sets, reps, phase_id, completed)
+            VALUES (1, 1, 1, date('now','localtime','-1 day'), 40, 3, 8, 1, 1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let yesterday: String = sqlx::query_scalar("SELECT date('now','localtime','-1 day')")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let mut app = super::router().with_state(crate::AppState {
+        pool: std::sync::Arc::new(tokio::sync::RwLock::new(pool.clone())),
+        config: crate::config::AppConfig::from_env(),
+    });
+
+    let today = request(
+        &mut app,
+        "GET",
+        "/api/v1/today",
+        serde_json::Value::Null,
+        200,
+    )
+    .await;
+    let item = &today["plan"]["items"][0];
+    assert!(item["last_record"].is_null());
+    assert_eq!(item["previous_completed"]["id"], 1);
+
+    let draft = request(
+        &mut app,
+        "POST",
+        "/api/v1/plans/1/items/1/records",
+        serde_json::json!({
+            "weight": 60.0,
+            "sets": 4,
+            "reps": 8,
+            "rest": 90,
+            "feeling": "draft",
+            "strategy": "keep",
+            "key_points": "",
+            "completed": false
+        }),
+        200,
+    )
+    .await;
+    let today_id = draft["id"].as_i64().unwrap();
+    assert_ne!(today_id, 1);
+    assert_eq!(draft["record_date"], today["date"]);
+    assert_eq!(draft["weight"], 60.0);
+
+    let historical: (f64, String, bool) =
+        sqlx::query_as("SELECT weight, record_date, completed FROM records WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(historical.0, 40.0);
+    assert_eq!(historical.1, yesterday);
+    assert!(historical.2);
+    assert_eq!(
+        crate::db::today_record(&pool, 1, 1, Some(yesterday.as_str()))
+            .await
+            .unwrap()
+            .map(|record| record.id),
+        Some(1)
+    );
+    let local_today = crate::db::today_record(&pool, 1, 1, None)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(local_today.id, today_id);
+    assert!(!local_today.completed);
+    assert!(
+        crate::db::today_record(&pool, 2, 1, None)
+            .await
+            .unwrap()
+            .is_none()
+    );
+
+    let completed = request(
+        &mut app,
+        "POST",
+        "/api/v1/plans/1/items/1/records",
+        serde_json::json!({
+            "weight": 62.5,
+            "sets": 4,
+            "reps": 8,
+            "rest": 90,
+            "feeling": "done",
+            "strategy": "add",
+            "completed": true
+        }),
+        200,
+    )
+    .await;
+    assert_eq!(completed["id"], today_id);
+    assert_eq!(completed["completed"], true);
+
+    let edited = request(
+        &mut app,
+        "POST",
+        "/api/v1/plans/1/items/1/records",
+        serde_json::json!({
+            "weight": 61.0,
+            "sets": 4,
+            "reps": 8,
+            "rest": 90,
+            "feeling": "edited",
+            "strategy": "keep",
+            "completed": false
+        }),
+        200,
+    )
+    .await;
+    assert_eq!(edited["id"], today_id);
+    assert_eq!(edited["weight"], 61.0);
+    assert_eq!(edited["completed"], false);
+
+    let count_today: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM records WHERE plan_item_id = 1 AND record_date = date('now','localtime')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count_today, 1);
+    let count_all: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM records WHERE plan_item_id = 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count_all, 2);
+
+    let today = request(
+        &mut app,
+        "GET",
+        "/api/v1/today",
+        serde_json::Value::Null,
+        200,
+    )
+    .await;
+    let item = &today["plan"]["items"][0];
+    assert_eq!(item["last_record"]["id"], today_id);
+    assert_eq!(item["last_record"]["weight"], 61.0);
+    assert_eq!(item["last_record"]["completed"], false);
+    assert_eq!(item["previous_completed"]["id"], 1);
+
+    let other_today = request_with_cookie(
+        &mut app,
+        "GET",
+        "/api/v1/today",
+        serde_json::Value::Null,
+        200,
+        "session=other_token",
+    )
+    .await;
+    assert!(other_today["plan"].is_null());
+    let records_path = format!("/api/v1/records?date={}", today["date"].as_str().unwrap());
+    let other_records = request_with_cookie(
+        &mut app,
+        "GET",
+        &records_path,
+        serde_json::Value::Null,
+        200,
+        "session=other_token",
+    )
+    .await;
+    assert!(other_records.as_array().unwrap().is_empty());
+    request_with_cookie(
+        &mut app,
+        "POST",
+        "/api/v1/plans/1/items/1/records",
+        serde_json::json!({"weight": 70.0, "sets": 3, "reps": 5}),
+        404,
+        "session=other_token",
+    )
+    .await;
+    let weight: f64 = sqlx::query_scalar("SELECT weight FROM records WHERE id = ?")
+        .bind(today_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(weight, 61.0);
 }

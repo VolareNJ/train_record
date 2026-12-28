@@ -154,7 +154,7 @@ pub fn tabs(app: &crate::app::App) -> super::El<'_>
             if wide { 18 } else { 21 },
             if active
             {
-                crate::style::INK
+                crate::style::PRIMARY
             }
             else
             {

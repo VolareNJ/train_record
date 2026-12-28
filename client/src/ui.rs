@@ -1,6 +1,10 @@
+pub mod activity;
+pub mod backdrop;
 pub mod calendar;
 pub mod exercises;
+mod feedback;
 pub mod load;
+pub(crate) mod motion;
 pub mod navigation;
 pub mod progress;
 
@@ -69,8 +73,10 @@ fn page_shell<'a>(
     let two_columns = matches!(
         app.route,
         crate::app::Nav::Home(_)
+            | crate::app::Nav::Day
             | crate::app::Nav::Plans
             | crate::app::Nav::Record
+            | crate::app::Nav::ExerciseDetail
             | crate::app::Nav::ExerciseStats
     );
     let max_width = if wide && two_columns { 1080 } else { 720 };
@@ -89,20 +95,12 @@ fn page_shell<'a>(
         .push(content)
         .padding([if wide { 26 } else { 16 }, app.gutter()])
         .max_width(max_width);
-    let mut root = iced::widget::column![header, horizontal_divider(), scroll(centered(main)),];
-    if let Some(message) = app.toast.as_deref()
+    let mut body = iced::widget::stack![scroll(centered(main))];
+    if let Some((notice, created)) = &app.notice
     {
-        root = root.push(centered(
-            iced::widget::container(
-                iced::widget::text(message)
-                    .size(14)
-                    .wrapping(iced::widget::text::Wrapping::WordOrGlyph),
-            )
-            .max_width(480)
-            .padding([10, 16])
-            .style(crate::style::toast),
-        ));
+        body = body.push(feedback::overlay(app, notice, *created));
     }
+    let mut root = iced::widget::column![header, horizontal_divider(), body];
     let show_tabs = !wide && (action.is_none() || app.window_size.height >= 600.0);
     if let Some(action) = action
     {
@@ -130,7 +128,6 @@ fn page_shell<'a>(
     iced::widget::container(root)
         .width(iced::Length::Fill)
         .height(iced::Length::Fill)
-        .style(crate::style::app_background)
         .into()
 }
 
@@ -333,6 +330,14 @@ pub fn secondary_button<'a>(label: &'a str, message: crate::app::Message) -> El<
 
 pub fn wide_secondary_button<'a>(label: &'a str, message: crate::app::Message) -> El<'a>
 {
+    wide_secondary_button_enabled(label, Some(message))
+}
+
+pub fn wide_secondary_button_enabled<'a>(
+    label: &'a str,
+    message: Option<crate::app::Message>,
+) -> El<'a>
+{
     iced::widget::button(
         iced::widget::text(label)
             .size(15)
@@ -343,7 +348,7 @@ pub fn wide_secondary_button<'a>(label: &'a str, message: crate::app::Message) -
     .width(iced::Length::Fill)
     .padding([0, 10])
     .style(crate::style::secondary_button)
-    .on_press(message)
+    .on_press_maybe(message)
     .into()
 }
 
@@ -405,7 +410,7 @@ pub fn text_field<'a>(
             .padding([13, 14])
             .size(16)
             .font(crate::style::regular())
-            .style(crate::keyboard::appearance(kind)),
+            .style(crate::keyboard::appearance(kind, label)),
     ]
     .spacing(6)
 }

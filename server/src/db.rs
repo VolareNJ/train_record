@@ -168,3 +168,27 @@ pub(crate) async fn previous_completed(
     .fetch_optional(pool)
     .await
 }
+
+pub(crate) async fn today_record(
+    executor: impl sqlx::SqliteExecutor<'_>,
+    user_id: i64,
+    plan_item_id: i64,
+    date: Option<&str>,
+) -> Result<Option<crate::models::Record>, sqlx::Error>
+{
+    sqlx::query_as::<_, crate::models::Record>(
+        "SELECT r.* FROM records r
+         JOIN plan_items pi ON r.plan_item_id = pi.id AND r.exercise_id = pi.exercise_id
+         JOIN plans p ON pi.plan_id = p.id AND r.phase_id = p.phase_id
+         JOIN phases ph ON p.phase_id = ph.id
+         JOIN exercises e ON r.exercise_id = e.id AND e.user_id = ph.user_id
+         WHERE ph.user_id = ? AND r.plan_item_id = ?
+         AND r.record_date = COALESCE(?, date('now','localtime'))
+         ORDER BY r.id DESC LIMIT 1",
+    )
+    .bind(user_id)
+    .bind(plan_item_id)
+    .bind(date)
+    .fetch_optional(executor)
+    .await
+}

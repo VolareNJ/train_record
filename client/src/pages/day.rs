@@ -3,7 +3,7 @@ pub struct State
 {
     pub date: String,
     pub records: Vec<crate::model::DayRecord>,
-    pub loading: bool,
+    pub fetch: super::Fetch,
     pub error: Option<String>,
 }
 
@@ -23,31 +23,36 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
     {
         Message::Refresh =>
         {
-            app.day.loading = true;
             app.day.error = None;
             let api = app.api.clone();
             let date = app.day.date.clone();
-            iced::Task::perform(
+            let task = iced::Task::perform(
                 async move {
                     let result = api.history_day(&date).await;
                     (date, result)
                 },
                 |(date, result)| crate::app::Message::Day(Message::Loaded(date, result)),
-            )
+            );
+            app.day.fetch.start(task)
         },
         Message::Loaded(date, _) if date != app.day.date => iced::Task::none(),
         Message::Loaded(_, result) => match result
         {
-            Ok(records) =>
+            Ok(mut records) =>
             {
-                app.day.loading = false;
+                app.day.fetch.finish();
                 app.day.error = None;
+                records.sort_by(|a, b| {
+                    crate::weight::part_rank(&a.body_part)
+                        .cmp(&crate::weight::part_rank(&b.body_part))
+                        .then_with(|| a.body_part.cmp(&b.body_part))
+                });
                 app.day.records = records;
                 iced::Task::none()
             },
             Err(error) =>
             {
-                app.day.loading = false;
+                app.day.fetch.finish();
                 if matches!(error, crate::api::ApiError::Unauthorized)
                 {
                     crate::app::report_error(app, error)
@@ -67,13 +72,38 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let text = crate::copy::history::text(app.lang);
     let common = crate::copy::common(app.lang);
     let mut content = iced::widget::column![].spacing(14);
-    content = content.push(
+    let mut date = iced::widget::row![
         iced::widget::text(app.day.date.as_str())
             .size(18)
             .font(crate::style::bold())
+            .width(iced::Length::Fill)
             .color(crate::style::TEXT),
-    );
-    if app.day.loading
+    ]
+    .align_y(iced::Alignment::Center)
+    .spacing(6);
+    if !app.day.records.is_empty()
+    {
+        let completed = app
+            .day
+            .records
+            .iter()
+            .filter(|record| record.completed)
+            .count();
+        let drafts = app.day.records.len() - completed;
+        date = date.push(crate::ui::badge(
+            format!("{} {completed}", common.completed),
+            crate::style::SUCCESS,
+        ));
+        if drafts > 0
+        {
+            date = date.push(crate::ui::badge(
+                format!("{} {drafts}", text.draft),
+                crate::style::WARN,
+            ));
+        }
+    }
+    content = content.push(date);
+    if app.day.fetch.pending()
     {
         content = content.push(crate::ui::loading(common.loading));
     }
@@ -88,28 +118,17 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             )),
         ));
     }
-    if app.day.records.is_empty() && !app.day.loading
+    else if app.day.records.is_empty() && !app.day.fetch.pending()
     {
         content = content.push(crate::ui::muted(text.no_records));
     }
-    let mut groups: Vec<(&str, Vec<&crate::model::DayRecord>)> = Vec::new();
-    for record in &app.day.records
-    {
-        match groups
-            .iter_mut()
-            .find(|(part, _)| *part == record.body_part)
-        {
-            Some((_, records)) => records.push(record),
-            None => groups.push((&record.body_part, vec![record])),
-        }
-    }
-    groups.sort_by_key(|(part, _)| crate::weight::part_rank(part));
-
-    for (part, records) in groups
+    for records in app.day.records.chunk_by(|a, b| a.body_part == b.body_part)
     {
         content = content.push(crate::ui::group_label(crate::i18n::part_label(
-            app.lang, part,
+            app.lang,
+            &records[0].body_part,
         )));
+        let mut cards = crate::ui::cards(app);
         for record in records
         {
             let observed = common.observed_label(
@@ -130,11 +149,11 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                     crate::ui::badge(
                         if record.completed
                         {
-                            crate::copy::common(app.lang).completed
+                            common.completed
                         }
                         else
                         {
-                            crate::copy::common(app.lang).logged
+                            text.draft
                         },
                         if record.completed
                         {
@@ -170,22 +189,25 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
                 &record.key_points,
             ))
             .spacing(8);
-            content = content.push(
+            cards = cards.push(
                 iced::widget::button(body)
                     .width(iced::Length::Fill)
                     .padding(14)
                     .style(crate::style::list_button)
-                    .on_press(crate::app::Message::OpenStats(
-                        record.exercise_id,
-                        record.exercise_name.clone(),
-                    )),
+                    .on_press_with(move || {
+                        crate::app::Message::OpenStats(
+                            record.exercise_id,
+                            record.exercise_name.clone(),
+                        )
+                    }),
             );
         }
+        content = content.push(cards);
     }
     crate::ui::detail_page(
         app,
         text.day_title,
-        crate::app::Nav::Home(crate::app::Tab::History),
+        crate::app::Nav::Home(app.tab),
         content.into(),
     )
 }

@@ -31,9 +31,10 @@
 //   date：最近训练日期
 //   best_1rm：该动作历史最高 1RM（实时计算，不落库）
 // 为什么"最近记录"不在 models 里？它是派生数据，查询时算。
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, sqlx::FromRow)]
 pub struct ExerciseOut
 {
+    #[sqlx(rename = "catalog_id")]
     pub id: i64,
     pub name: String,
     pub body_part: String,
@@ -42,11 +43,15 @@ pub struct ExerciseOut
     pub default_unit: String,
     pub default_sets: i64,
     pub default_reps: i64,
+    #[sqlx(rename = "default_key_points")]
     pub key_points: String,
     /// 最近训练日期（无记录 → None）
+    #[sqlx(skip)]
     pub last_record_date: Option<String>,
+    #[sqlx(skip)]
     pub last_record: Option<super::records::LastRecordOut>,
     /// 历史最高 1RM（无记录 → None）
+    #[sqlx(skip)]
     pub best_1rm: Option<f64>,
 }
 
@@ -100,85 +105,60 @@ pub(crate) fn default_reps() -> i64
 // ============================================================
 // 派生数据（last_record_date / best_1rm）要查 records 表，
 // 所以是 async 函数（不能 From）。
-async fn exercise_out(
+async fn exercise_rows(
     pool: &sqlx::SqlitePool,
-    ex: &crate::models::Exercise,
-) -> Result<ExerciseOut, crate::api::rest::ApiError>
+    user_id: i64,
+    body_part: Option<&str>,
+    exercise_id: Option<i64>,
+) -> Result<Vec<ExerciseOut>, sqlx::Error>
 {
-    // 1. 查该动作全部记录（升序）：last() 即最近一次训练
-    let records = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE exercise_id = ? ORDER BY record_date ASC, id ASC",
+    let mut rows = sqlx::query(
+        "SELECT e.id AS catalog_id, e.name, e.body_part, e.default_mode, e.bar_weight,
+                e.default_unit, e.default_sets, e.default_reps, e.key_points AS default_key_points,
+                r.*
+         FROM exercises e
+         LEFT JOIN records r ON r.exercise_id = e.id
+             AND EXISTS (SELECT 1 FROM phases p WHERE p.id = r.phase_id AND p.user_id = e.user_id)
+         WHERE e.user_id = ?1 AND (?2 IS NULL OR e.body_part = ?2) AND (?3 IS NULL OR e.id = ?3)
+         ORDER BY e.body_part, e.sort_order, e.id, r.record_date DESC, r.id DESC",
     )
-    .bind(ex.id)
-    .fetch_all(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
-
-    // 2. last_record_date：升序 → 最后一条 = 最近一次训练
-    //     用 map 不用 unwrap：一条记录都没有 → None
-    //    （"从未练过"是合法状态，unwrap 空迭代器会 panic！）
-    let last_record_date = records.last().map(|r| r.record_date.clone());
-
-    // 3. best_1rm：历史最高 1RM（实时计算，不落库）
-    //    三步链式流水线（函数式风格）：
-    //      map   → 每条记录算一个 1RM（epley_1rm）
-    //      fold  → 把一串 1RM 折叠成最大值（见 pipe 下方注释）
-    //      pipe  → 把 "0.0"（无效输入/无记录）清理成 None（见下方注释）
-    let best_1rm = records
-        .iter()
-        .map(|r| crate::calc::epley_1rm(r.weight, r.reps))
-        .fold(0.0_f64, f64::max)
-        .pipe(|v| if v > 0.0 { Some(v) } else { None });
-
-    // 4. 组装 ExerciseOut：基础字段照抄 ex（ex 是借用，String 要 clone），
-    //    派生字段用上面算好的两个值
-    Ok(ExerciseOut {
-        id: ex.id,
-        name: ex.name.clone(),
-        body_part: ex.body_part.clone(),
-        default_mode: ex.default_mode.clone(),
-        bar_weight: ex.bar_weight,
-        default_unit: ex.default_unit.clone(),
-        default_sets: ex.default_sets,
-        default_reps: ex.default_reps,
-        key_points: ex.key_points.clone(),
-        last_record_date,
-        last_record: records.into_iter().next_back().map(Into::into),
-        best_1rm,
-    })
-}
-
-// 【教学：fold —— 迭代器的"折叠"（把一串值压成一个值）】
-// fold(初始值, 闭包) 遍历迭代器，闭包每次接收"累积值 + 当前元素"，
-// 返回新的累积值，最后只剩一个值：
-//   records.iter().map(1RM).fold(0.0, f64::max)
-//     = 0.0 与第 1 个 1RM 取大 → 与第 2 个取大 → ... → 与最后 1 个取大
-//     = 历史最高 1RM
-// 为什么初始值用 0.0？
-//   - 空记录时结果就是 0.0（迭代器为空也不会 panic）
-//   - 1RM 不可能是负数，0.0 是安全的"中性起点"
-// 对比：也可用 .max_by()，但空迭代器返回 None 还要再处理；
-// fold 给出一个"总有结果"的确定值，适合继续链下去。
-//
-// 【教学：pipe —— 把值喂给闭包（标准库没有，局部 trait 替代）】
-// v.pipe(f) 就是 f(v) 的链式写法，让"折叠结果"能继续接在链上：
-//   .fold(...).pipe(|v| if v > 0.0 { Some(v) } else { None })
-//   等价于拆开写：
-//     let max = fold(...);                      // f64
-//     if max > 0.0 { Some(max) } else { None }  // Option<f64>
-// 这就是管道思想（JavaScript 的 |>、Elixir 的 |>、F# 的 |> 同一概念）：
-// 数据从左到右流经一个个变换，不用起中间变量名。
-//  只在"变换链中途"需要时用；两步以上才值得，别为单步引 trait。
-trait Pipe: Sized
-{
-    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R;
-}
-impl<T: Sized> Pipe for T
-{
-    fn pipe<R>(self, f: impl FnOnce(Self) -> R) -> R
+    .bind(user_id)
+    .bind(body_part)
+    .bind(exercise_id)
+    .fetch(pool);
+    let mut out: Vec<ExerciseOut> = Vec::new();
+    while let Some(row) = tokio_stream::StreamExt::next(&mut rows).await
     {
-        f(self)
+        let row = row?;
+        let id: i64 = sqlx::Row::try_get(&row, "catalog_id")?;
+        let item = match out.last_mut()
+        {
+            Some(item) if item.id == id => item,
+            _ =>
+            {
+                let mut item: ExerciseOut = sqlx::FromRow::from_row(&row)?;
+                if sqlx::Row::try_get::<Option<i64>, _>(&row, "id")?.is_some()
+                {
+                    let record: crate::models::Record = sqlx::FromRow::from_row(&row)?;
+                    item.last_record_date = Some(record.record_date.clone());
+                    item.last_record = Some(record.into());
+                }
+                out.push_mut(item)
+            },
+        };
+        if item.last_record.is_some()
+        {
+            let estimate = crate::calc::epley_1rm(
+                sqlx::Row::try_get(&row, "weight")?,
+                sqlx::Row::try_get(&row, "reps")?,
+            );
+            if estimate > item.best_1rm.unwrap_or(0.0)
+            {
+                item.best_1rm = Some(estimate);
+            }
+        }
     }
+    Ok(out)
 }
 
 // ============================================================
@@ -194,8 +174,6 @@ impl<T: Sized> Pipe for T
 /// 【实现步骤】
 /// 1. 签名：State + ApiAuthUser + Query<ListQuery>
 /// 2. part_filter：query.body_part.as_deref().filter(|p| !p.is_empty())
-/// 3. match part_filter：Some → 带条件查；None → 查全部
-/// 4. 迭代器转 ExerciseOut（每个查派生数据）
 #[derive(serde::Deserialize)]
 pub struct ListQuery
 {
@@ -225,30 +203,9 @@ pub(crate) async fn exercise_list(
     // 空串筛选 = 不筛选（页面层同款）
     let part_filter = body_part.filter(|p| !p.is_empty());
 
-    let exercises = match part_filter
-    {
-        None => sqlx::query_as::<_, crate::models::Exercise>(
-            "SELECT * FROM exercises WHERE user_id = ? ORDER BY body_part, sort_order, id",
-        )
-        .bind(user_id)
-        .fetch_all(pool),
-        Some(pt) => sqlx::query_as::<_, crate::models::Exercise>(
-            "SELECT * FROM exercises WHERE user_id = ? AND body_part = ? ORDER BY sort_order, id",
-        )
-        .bind(user_id)
-        .bind(pt)
-        .fetch_all(pool),
-    }
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
-
-    let mut out = Vec::with_capacity(exercises.len());
-    for ex in &exercises
-    {
-        out.push(exercise_out(pool, ex).await?);
-    }
-
-    Ok(out)
+    exercise_rows(pool, user_id, part_filter, None)
+        .await
+        .map_err(crate::api::rest::ApiError::Database)
 }
 
 // ============================================================
@@ -388,16 +345,7 @@ pub(crate) async fn exercise_create(
     .await
     .map_err(crate::api::rest::ApiError::Database)?;
 
-    let ex = sqlx::query_as::<_, crate::models::Exercise>(
-        "SELECT * FROM exercises WHERE id = ? AND user_id = ?",
-    )
-    .bind(new_id)
-    .bind(user_id)
-    .fetch_one(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
-
-    exercise_out(pool, &ex).await
+    exercise_detail(pool, user_id, new_id).await
 }
 
 // ============================================================
@@ -447,17 +395,11 @@ pub(crate) async fn exercise_detail(
     exercise_id: i64,
 ) -> Result<ExerciseOut, crate::api::rest::ApiError>
 {
-    let ex = sqlx::query_as::<_, crate::models::Exercise>(
-        "SELECT * FROM exercises WHERE id = ? AND user_id = ?",
-    )
-    .bind(exercise_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?
-    .ok_or_else(|| crate::api::rest::ApiError::NotFound("动作不存在".to_string()))?;
-
-    exercise_out(pool, &ex).await
+    exercise_rows(pool, user_id, None, Some(exercise_id))
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?
+        .pop()
+        .ok_or_else(|| crate::api::rest::ApiError::NotFound("动作不存在".to_string()))
 }
 
 // ============================================================
@@ -536,16 +478,7 @@ pub(crate) async fn exercise_update(
         ));
     }
 
-    let ex = sqlx::query_as::<_, crate::models::Exercise>(
-        "SELECT * FROM exercises WHERE id = ? AND user_id = ?",
-    )
-    .bind(exercise_id)
-    .bind(user_id)
-    .fetch_one(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
-
-    exercise_out(pool, &ex).await
+    exercise_detail(pool, user_id, exercise_id).await
 }
 
 // ============================================================

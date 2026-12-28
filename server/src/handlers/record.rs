@@ -149,11 +149,6 @@ pub fn mode_display(
 ///    （M3 同款模式：查两次 + 内存索引。为什么不用 JOIN？
 ///    query_as 按列名匹配结构体，JOIN 多出的 exercise_name 列
 ///    与 PlanItem 不匹配，无法反序列化）
-/// 6. 每个计划项查"最近一条记录"判断状态 + 上次策略：
-///    SELECT * FROM records WHERE plan_item_id = ?
-///    ORDER BY record_date DESC, id DESC LIMIT 1
-///    → 有记录 → 已训练 + 显示该条 strategy
-///    → 无记录 → 未训练
 /// 7. 拼 HTML：阶段信息 + 计划动作列表（每行：动作名/计划值/状态/策略/记录链接）
 pub async fn today(
     page: crate::page::Page,
@@ -266,11 +261,6 @@ pub async fn today(
                 )
             })
             .collect::<std::collections::HashMap<i64, (String, String, String, f64, String)>>();
-    // 6. 每个计划项查"最近一条记录"判断状态 + 上次策略：
-    //    SELECT * FROM records WHERE plan_item_id = ?
-    //    ORDER BY record_date DESC, id DESC LIMIT 1
-    //    → 有记录 → 已训练 + 显示该条 strategy
-    //    → 无记录 → 未训练
     //    【bugfix：状态色查询保留未完成记录（黄色"已记录未完成"），
     //     但"上次策略"列只显示已完成记录的策略 —— 未完成记录
     //     只是草稿/进行中，不能当"上次参考"（用户诉求）】
@@ -279,14 +269,9 @@ pub async fn today(
     let mut items_with_completed_strategy = Vec::new();
     for item in &today_plan_items
     {
-        let last = sqlx::query_as::<_, crate::models::Record>(
-            "SELECT * FROM records WHERE plan_item_id = ?
-         ORDER BY record_date DESC, id DESC LIMIT 1",
-        )
-        .bind(item.id)
-        .fetch_optional(&pool)
-        .await
-        .map_err(crate::error::AppError::Database)?;
+        let last = crate::db::today_record(&pool, user.id, item.id, Some(today_dt.as_str()))
+            .await
+            .map_err(crate::error::AppError::Database)?;
         // 【bugfix：上次参考只取已完成的记录】
         //   未完成（completed = 0）的记录是"训练中改到一半"的草稿，
         //   把它当"上次策略"参考会误导渐进超负荷判断。
@@ -391,7 +376,6 @@ pub async fn today(
                 reps = item.plan_reps.map_or("-".to_string(), |v| v.to_string()),
             )
         };
-        // 【bugfix：状态色用"任意最近记录"，策略列只用"已完成记录"】
         let (class, status) = match last
         {
             Some(rec) if rec.completed => ("done", done),
@@ -522,7 +506,6 @@ fn today_text(page: &crate::page::Page) -> [&'static str; 8]
 /// 2. 验证计划归属：JOIN phases 查 user_id
 /// 3. 验证计划项属于该计划：WHERE id = ? AND plan_id = ?（双条件防越权）
 /// 4. 查动作信息（拿 key_points 预填 + bar_weight 给换算器）
-/// 5. 查该计划项最近一条记录（有 → 编辑模式预填；无 → 空表单）
 /// 6. 拼 HTML：计划值 + 上次参考 + 表单（含换算器挂载点）
 ///
 /// 【教学：换算器挂载点（配合 static/weight_converter.js）】
@@ -611,14 +594,9 @@ pub async fn record_form(
     //     新版拆成两个查询，语义更清晰：
     //       - today_record：今天已保存的记录（训练中改过就回显"今天的实际"）
     //       - last_record：今天之前的最近一条（渐进超负荷参照物 + 兜底回显）
-    let today_record = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE plan_item_id = ? AND record_date = date('now','localtime')
-        ORDER BY id DESC LIMIT 1",
-    )
-    .bind(item_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?;
+    let today_record = crate::db::today_record(&pool, user.id, item_id, None)
+        .await
+        .map_err(crate::error::AppError::Database)?;
     // 【M5 修订 bug：上次训练按 exercise_id 查，不按 plan_item_id！】
     // 计划项会因"先删后插"重建（新 id），历史记录挂旧 id——
     // 按当前 plan_item_id 查"上一次"→ 跨计划就查不到（显示"第一次训练"）。
@@ -1045,7 +1023,6 @@ pub async fn record_form(
 /// 2. 验证归属（同 record_form）
 /// 3. parse 数字字段：weight → f64，sets/reps/rest → i64
 ///    （parse 失败 → Validation；负数 → Validation）
-/// 4. 查该计划项最近一条记录（决定 INSERT 还是 UPDATE）
 /// 5. 有记录 → UPDATE：
 ///    UPDATE records SET weight=?, sets=?, reps=?, rest=?,
 ///    feeling=?, strategy=?, key_points=?, mode=?
@@ -1139,15 +1116,18 @@ pub async fn record_save(
     // 【M4 修订：已完成标记】
     // checkbox 勾选 → form.completed = Some("1") → true；未勾选 → None → false
     let completed = form.completed.as_deref() == Some("1");
-    // 4. 查该计划项最近一条记录（决定 INSERT 还是 UPDATE）
-    let most_recent_record = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE plan_item_id = ?
-         ORDER BY record_date DESC, id DESC LIMIT 1",
-    )
-    .bind(item_id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(crate::error::AppError::Database)?;
+    let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::error::AppError::Database)?;
+    let most_recent_record =
+        crate::db::today_record(&mut *tx, user.id, item_id, Some(today_dt.as_str()))
+            .await
+            .map_err(crate::error::AppError::Database)?;
     // 5. 有记录 → UPDATE：
     //    UPDATE records SET weight=?, sets=?, reps=?, rest=?,
     //      feeling=?, strategy=?, key_points=?, mode=?
@@ -1185,16 +1165,12 @@ pub async fn record_save(
             .bind(&form.key_points)
             .bind(&form.mode)
             .bind(record.id)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::Database)?;
         },
         None =>
         {
-            let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
-                .fetch_one(&pool)
-                .await
-                .map_err(crate::error::AppError::Database)?;
             sqlx::query(
                 "INSERT INTO records
                 (plan_item_id, phase_id, exercise_id, record_date, completed,
@@ -1214,7 +1190,7 @@ pub async fn record_save(
             .bind(&form.strategy)
             .bind(&form.key_points)
             .bind(&form.mode)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::Database)?;
         },
@@ -1233,7 +1209,7 @@ pub async fn record_save(
             .bind(&form.key_points)
             .bind(plan_item.exercise_id)
             .bind(user.id)
-            .execute(&pool)
+            .execute(&mut *tx)
             .await
             .map_err(crate::error::AppError::Database)?;
     }
@@ -1254,7 +1230,7 @@ pub async fn record_save(
     .bind(&form.unit)
     .bind(plan_item.exercise_id)
     .bind(user.id)
-    .execute(&pool)
+    .execute(&mut *tx)
     .await
     .map_err(crate::error::AppError::Database)?;
     // 6.7 【M8 bugfix：是否同步默认组/次（用户诉求）】
@@ -1275,10 +1251,13 @@ pub async fn record_save(
         .bind(reps)
         .bind(plan_item.exercise_id)
         .bind(user.id)
-        .execute(&pool)
+        .execute(&mut *tx)
         .await
         .map_err(crate::error::AppError::Database)?;
     }
+    tx.commit()
+        .await
+        .map_err(crate::error::AppError::Database)?;
     // 7. 重定向回 /today（今日页刷新后显示  已训练）
     Ok(axum::response::Redirect::to("/today"))
 }

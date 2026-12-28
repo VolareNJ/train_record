@@ -10,9 +10,6 @@
 //   PATCH /api/v1/records/{id}             更新某条记录
 //   DELETE /api/v1/records/{id}            删除某条记录
 //
-// 【教学：upsert —— 一天一条】
-// 一个计划项一天最多一条记录：先查该计划项最近一条记录，
-// 有 → UPDATE（改同一行），无 → INSERT 新行。
 // （页面 record_save 同款逻辑，但 API 简化：不做要领回写动作库）
 //
 //  阶段要求：M8 你来实现本文件所有函数。
@@ -29,7 +26,7 @@
 //   "plan": {"id": 3, "note": "推日", "items": [...]}
 // }
 // 无进行中阶段 / 无今日计划 → phase / plan 为 null（iced 友好空态）
-#[derive(serde::Serialize)]
+#[derive(serde::Serialize, sqlx::FromRow)]
 pub struct TodayItemOut
 {
     pub id: i64,
@@ -49,8 +46,9 @@ pub struct TodayItemOut
     pub default_sets: i64,
     pub default_reps: i64,
     pub default_key_points: String,
-    /// 该计划项最近一条记录（无 → None）
+    #[sqlx(skip)]
     pub last_record: Option<LastRecordOut>,
+    #[sqlx(skip)]
     pub previous_completed: Option<LastRecordOut>,
 }
 
@@ -88,18 +86,6 @@ impl From<crate::models::Record> for LastRecordOut
             key_points: record.key_points,
         }
     }
-}
-
-struct ExerciseMeta
-{
-    name: String,
-    body_part: String,
-    default_mode: String,
-    bar_weight: f64,
-    default_unit: String,
-    default_sets: i64,
-    default_reps: i64,
-    default_key_points: String,
 }
 
 #[derive(serde::Serialize)]
@@ -142,9 +128,6 @@ pub struct TodayOut
 /// 2. 查今天：SELECT date('now', 'localtime')
 /// 3. 查今日计划：SELECT * FROM plans WHERE phase_id = ? AND date = ?
 ///    → 无 → plan: null
-/// 4. 查计划项 + 动作索引（HashMap id → (name, body_part)）
-/// 5. 每个计划项查最近记录（ORDER BY record_date DESC, id DESC LIMIT 1）
-/// 6. 组装 TodayOut
 pub async fn today(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::api::rest::auth::ApiAuthUser(user): crate::api::rest::auth::ApiAuthUser,
@@ -221,90 +204,33 @@ pub(crate) async fn today_view(
         None => None,
         Some(plan) =>
         {
-            // 计划项
-            let plan_items = sqlx::query_as::<_, crate::models::PlanItem>(
-                "SELECT * FROM plan_items WHERE plan_id = ? ORDER BY sort_order ASC",
+            let mut items = sqlx::query_as::<_, TodayItemOut>(
+                "SELECT pi.*, e.name AS exercise_name, e.body_part, e.default_mode, e.bar_weight,
+                        e.default_unit, e.default_sets, e.default_reps, e.key_points AS default_key_points
+                 FROM plan_items pi
+                 INNER JOIN plans p ON pi.plan_id = p.id
+                 INNER JOIN phases ph ON p.phase_id = ph.id
+                 INNER JOIN exercises e ON pi.exercise_id = e.id AND e.user_id = ph.user_id
+                 WHERE pi.plan_id = ? AND ph.user_id = ?
+                 ORDER BY pi.sort_order, pi.id",
             )
             .bind(plan.id)
+            .bind(user_id)
             .fetch_all(pool)
             .await
             .map_err(crate::api::rest::ApiError::Database)?;
 
-            // 动作索引（id → 名称/部位/默认计重设置）
-            let ex_index: std::collections::HashMap<i64, ExerciseMeta> =
-                sqlx::query_as::<_, crate::models::Exercise>(
-                    "SELECT * FROM exercises WHERE user_id = ?",
-                )
-                .bind(user_id)
-                .fetch_all(pool)
-                .await
-                .map_err(crate::api::rest::ApiError::Database)?
-                .into_iter()
-                .map(|e| {
-                    (
-                        e.id,
-                        ExerciseMeta {
-                            name: e.name,
-                            body_part: e.body_part,
-                            default_mode: e.default_mode,
-                            bar_weight: e.bar_weight,
-                            default_unit: e.default_unit,
-                            default_sets: e.default_sets,
-                            default_reps: e.default_reps,
-                            default_key_points: e.key_points,
-                        },
-                    )
-                })
-                .collect();
-
-            // 每个计划项的最近记录
-            let mut items = Vec::with_capacity(plan_items.len());
-            for item in &plan_items
+            for item in &mut items
             {
-                let last = sqlx::query_as::<_, crate::models::Record>(
-                    "SELECT * FROM records WHERE plan_item_id = ?
-                 ORDER BY record_date DESC, id DESC LIMIT 1",
-                )
-                .bind(item.id)
-                .fetch_optional(pool)
-                .await
-                .map_err(crate::api::rest::ApiError::Database)?;
-
-                let meta = ex_index.get(&item.exercise_id);
-                let previous = crate::db::previous_completed(pool, user_id, item.exercise_id)
+                item.last_record = crate::db::today_record(pool, user_id, item.id, Some(&today_dt))
                     .await
-                    .map_err(crate::api::rest::ApiError::Database)?;
-
-                items.push(TodayItemOut {
-                    id: item.id,
-                    exercise_id: item.exercise_id,
-                    exercise_name: meta
-                        .map(|m| m.name.clone())
-                        .unwrap_or_else(|| "未知动作".to_string()),
-                    body_part: meta
-                        .map(|m| m.body_part.clone())
-                        .unwrap_or_else(|| "未分组".to_string()),
-                    plan_sets: item.plan_sets,
-                    plan_reps: item.plan_reps,
-                    plan_weight: item.plan_weight,
-                    plan_rest: item.plan_rest,
-                    plan_key_points: item.plan_key_points.clone(),
-                    plan_note: item.plan_note.clone(),
-                    default_mode: meta
-                        .map(|m| m.default_mode.clone())
-                        .unwrap_or_else(|| "bar".to_string()),
-                    bar_weight: meta.map(|m| m.bar_weight).unwrap_or(20.0),
-                    default_unit: meta
-                        .map(|m| m.default_unit.clone())
-                        .unwrap_or_else(|| "kg".to_string()),
-                    default_sets: meta.map(|m| m.default_sets).unwrap_or(3),
-                    default_reps: meta.map(|m| m.default_reps).unwrap_or(8),
-                    default_key_points: meta
-                        .map(|m| m.default_key_points.clone())
-                        .unwrap_or_default(),
-                    last_record: last.map(LastRecordOut::from),
-                    previous_completed: previous.map(LastRecordOut::from),
-                });
+                    .map_err(crate::api::rest::ApiError::Database)?
+                    .map(Into::into);
+                item.previous_completed =
+                    crate::db::previous_completed(pool, user_id, item.exercise_id)
+                        .await
+                        .map_err(crate::api::rest::ApiError::Database)?
+                        .map(Into::into);
             }
 
             Some(TodayPlanOut {
@@ -390,13 +316,11 @@ pub struct RecordOut
 /// 2. 验证阶段未归档（归档阶段不可编辑）
 /// 3. 验证计划项属于该计划：WHERE id = ? AND plan_id = ?（双条件防越权）
 /// 4. 负数校验（训练数据不可能是负数）
-/// 5. 查该计划项最近记录：有 → UPDATE，无 → INSERT
 ///
 /// 【实现步骤】
 /// 1. 签名：State + ApiAuthUser + Path((plan_id, item_id)) + Json(req)
 /// 2. 三步验证（如上）
 /// 3. 校验负数
-/// 4. 查最近记录 → match：Some → UPDATE；None → INSERT（record_date = 今天）
 /// 5. 返回保存后的记录 JSON（RecordOut）
 pub async fn upsert_record(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
@@ -505,14 +429,14 @@ pub(crate) async fn record_upsert(
         .await
         .map_err(crate::api::rest::ApiError::Database)?;
 
-    let most_recent = sqlx::query_as::<_, crate::models::Record>(
-        "SELECT * FROM records WHERE plan_item_id = ?
-         ORDER BY record_date DESC, id DESC LIMIT 1",
-    )
-    .bind(item_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?;
+    let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?;
+
+    let most_recent = crate::db::today_record(&mut *tx, user_id, item_id, Some(today_dt.as_str()))
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?;
 
     let saved: crate::models::Record = match most_recent
     {
@@ -535,36 +459,29 @@ pub(crate) async fn record_upsert(
         .fetch_one(&mut *tx)
         .await
         .map_err(crate::api::rest::ApiError::Database)?,
-        None =>
-        {
-            let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(crate::api::rest::ApiError::Database)?;
-            sqlx::query_as::<_, crate::models::Record>(
-                "INSERT INTO records
+        None => sqlx::query_as::<_, crate::models::Record>(
+            "INSERT INTO records
                 (plan_item_id, phase_id, exercise_id, record_date, completed,
                 weight, sets, reps, rest, feeling, strategy, key_points, mode)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING *",
-            )
-            .bind(plan_item.id)
-            .bind(phase.id)
-            .bind(plan_item.exercise_id)
-            .bind(&today_dt)
-            .bind(req.completed)
-            .bind(req.weight)
-            .bind(req.sets)
-            .bind(req.reps)
-            .bind(req.rest)
-            .bind(&req.feeling)
-            .bind(&req.strategy)
-            .bind(&req.key_points)
-            .bind(&mode)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(crate::api::rest::ApiError::Database)?
-        },
+        )
+        .bind(plan_item.id)
+        .bind(phase.id)
+        .bind(plan_item.exercise_id)
+        .bind(&today_dt)
+        .bind(req.completed)
+        .bind(req.weight)
+        .bind(req.sets)
+        .bind(req.reps)
+        .bind(req.rest)
+        .bind(&req.feeling)
+        .bind(&req.strategy)
+        .bind(&req.key_points)
+        .bind(&mode)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?,
     };
 
     // 7. 回写动作库（与 HTML record_save 对齐）
