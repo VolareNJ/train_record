@@ -132,6 +132,7 @@ pub fn unit_value(kg: f64, unit: &str) -> String
     }
     else
     {
+        let kg = (kg * 100.0).round() / 100.0;
         format!("{kg}kg")
     }
 }
@@ -147,6 +148,14 @@ pub fn part_rank(part: &str) -> usize
 #[cfg(test)]
 mod tests
 {
+    #[test]
+    fn observed_label_limits_fractional_noise_without_padding()
+    {
+        assert_eq!(super::unit_value(60.0, "kg"), "60kg");
+        assert_eq!(super::unit_value(21.25, "kg"), "21.25kg");
+        assert_eq!(super::unit_value(50.78213964070149, "kg"), "50.78kg");
+    }
+
     #[test]
     fn observed_load_tracks_mode_unit_bar_and_body()
     {

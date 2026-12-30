@@ -98,6 +98,7 @@ pub enum ApiError
     NotFound(String),
     /// 参数不合法 → 400
     Validation(String),
+    Conflict(String),
     /// 无权限 → 403
     Forbidden(String),
     /// 其他 → 500
@@ -128,6 +129,7 @@ impl axum::response::IntoResponse for ApiError
             ApiError::Unauthorized => (axum::http::StatusCode::UNAUTHORIZED, "未登录".to_string()),
             ApiError::NotFound(msg) => (axum::http::StatusCode::NOT_FOUND, msg),
             ApiError::Validation(msg) => (axum::http::StatusCode::BAD_REQUEST, msg),
+            ApiError::Conflict(msg) => (axum::http::StatusCode::CONFLICT, msg),
             ApiError::Forbidden(msg) => (axum::http::StatusCode::FORBIDDEN, msg),
             ApiError::Other(msg) => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, msg),
         };

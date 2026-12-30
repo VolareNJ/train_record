@@ -2,12 +2,9 @@
 pub struct State
 {
     pub id: Option<i64>,
-    pub phase_id: i64,
-    pub phase_name: String,
     pub name: String,
     pub selected: Vec<i64>,
     changed_items: bool,
-    pub exercises: Vec<crate::model::Exercise>,
     pub browse: crate::ui::exercises::Browse,
     pub saving: bool,
     pub error: Option<String>,
@@ -15,40 +12,13 @@ pub struct State
 
 impl State
 {
-    pub fn new(phase_id: i64, phase_name: String, exercises: &[crate::model::Exercise]) -> Self
-    {
-        Self {
-            id: None,
-            phase_id,
-            phase_name,
-            name: String::new(),
-            selected: Vec::new(),
-            changed_items: false,
-            exercises: exercises.to_vec(),
-            browse: crate::ui::exercises::Browse::default(),
-            saving: false,
-            error: None,
-        }
-    }
-
-    pub fn from_template(
-        phase_id: i64,
-        phase_name: String,
-        template: &crate::model::Template,
-        exercises: &[crate::model::Exercise],
-    ) -> Self
+    pub fn from_template(template: &crate::model::Template) -> Self
     {
         Self {
             id: Some(template.id),
-            phase_id,
-            phase_name,
             name: template.name.clone(),
             selected: template.items.iter().map(|item| item.exercise_id).collect(),
-            changed_items: false,
-            exercises: exercises.to_vec(),
-            browse: crate::ui::exercises::Browse::default(),
-            saving: false,
-            error: None,
+            ..Self::default()
         }
     }
 }
@@ -59,7 +29,6 @@ pub enum Message
     Name(String),
     Browse(crate::ui::exercises::Change),
     Toggle(i64, bool),
-    Pick(String),
     Move(usize, isize),
     Moved(i64, usize, usize, Result<(), crate::api::ApiError>),
     Remove(usize),
@@ -88,20 +57,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         Message::Toggle(id, checked) =>
         {
             crate::ui::exercises::toggle(&mut app.template_form.selected, id, checked);
-            iced::Task::none()
-        },
-        Message::Pick(label) =>
-        {
-            if let Some(exercise) = app
-                .template_form
-                .exercises
-                .iter()
-                .find(|exercise| exercise.name == label)
-                && !app.template_form.selected.contains(&exercise.id)
-            {
-                app.template_form.selected.push(exercise.id);
-                app.template_form.changed_items = true;
-            }
+            app.template_form.changed_items = true;
             iced::Task::none()
         },
         Message::Move(index, delta) =>
@@ -190,7 +146,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             };
             let api = app.api.clone();
             let id = app.template_form.id;
-            let phase_id = app.template_form.phase_id;
+            let phase_id = app.templates.phase_id;
             app.template_form.saving = true;
             app.template_form.error = None;
             iced::Task::perform(
@@ -236,7 +192,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     let common = crate::copy::common(app.lang);
     let state = &app.template_form;
     let mut content = iced::widget::column![
-        crate::ui::muted(state.phase_name.as_str()),
+        crate::ui::muted(app.templates.phase_name.as_str()),
         crate::ui::text_field(
             common.name,
             text.name_hint,
@@ -253,7 +209,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     {
         content = content.push(crate::ui::exercises::checklist(
             app.lang,
-            &state.exercises,
+            &app.templates.exercises,
             &state.selected,
             &state.browse,
             change,
@@ -262,31 +218,15 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     }
     else
     {
-        let browse = &state.browse;
-        content = content.push(crate::ui::exercises::filter(
-            app.lang,
-            &state.exercises,
-            browse.part.as_deref(),
-            move |value| change(crate::ui::exercises::Change::Part(value)),
-        ));
-        if state.exercises.len() > crate::ui::exercises::PAGE
-        {
-            content = content.push(crate::ui::exercises::search(
-                app.lang,
-                &browse.query,
-                move |query| change(crate::ui::exercises::Change::Query(query)),
-            ));
-        }
-        let options: Vec<String> = browse
-            .candidates(&state.exercises, |id| state.selected.contains(&id))
-            .map(|exercise| exercise.name.clone())
-            .collect();
         content = content
-            .push(crate::ui::pick_field(
+            .push(crate::ui::exercises::picker(
+                app.lang,
                 text.pick_exercise,
-                options,
-                None,
-                |label| crate::app::Message::TemplateForm(Message::Pick(label)),
+                &app.templates.exercises,
+                &state.browse,
+                |id| state.selected.contains(&id),
+                change,
+                |id| crate::app::Message::TemplateForm(Message::Toggle(id, true)),
             ))
             .push(crate::ui::section_title(text.selected));
 
@@ -296,7 +236,8 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
         for (index, exercise_id) in state.selected.iter().enumerate()
         {
-            let Some(exercise) = state
+            let Some(exercise) = app
+                .templates
                 .exercises
                 .iter()
                 .find(|exercise| exercise.id == *exercise_id)

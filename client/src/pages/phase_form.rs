@@ -28,6 +28,7 @@ impl State
     fn set_date(&mut self, value: String)
     {
         self.start_date = value;
+        self.error = None;
         self.picker.close();
     }
 
@@ -35,7 +36,7 @@ impl State
     {
         if let Some(date) = self.picker.change(change, &self.start_date)
         {
-            self.start_date = date;
+            self.set_date(date);
         }
     }
 }
@@ -208,8 +209,14 @@ fn date_picker_keeps_empty_and_closes_on_input_or_pick()
     assert!(state.start_date.is_empty());
     assert!(state.picker.month().is_some());
     assert!(!state.saving);
+    state.error = Some(
+        crate::copy::phase::text(crate::i18n::Lang::Zh)
+            .start_hint
+            .into(),
+    );
     state.change_calendar(crate::ui::calendar::Change::Pick("2024-02-29".into()));
     assert_eq!(state.start_date, "2024-02-29");
+    assert!(state.error.is_none());
     assert_eq!(state.picker.month(), None);
     state.change_calendar(crate::ui::calendar::Change::Toggle);
     assert_eq!(state.picker.month(), Some((2024, 2)));

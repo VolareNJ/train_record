@@ -186,6 +186,77 @@ pub fn filter<'a>(
     super::pick_field(text.filter, options, Some(selected), select)
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct Choice<'a>
+{
+    id: i64,
+    name: &'a str,
+}
+
+impl std::fmt::Display for Choice<'_>
+{
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result
+    {
+        formatter.write_str(self.name)
+    }
+}
+
+pub fn picker<'a>(
+    lang: crate::i18n::Lang,
+    label: &'a str,
+    exercises: &'a [crate::model::Exercise],
+    browse: &'a Browse,
+    selected: impl Fn(i64) -> bool + 'a,
+    change: impl Fn(Change) -> crate::app::Message + Copy + 'a,
+    pick: impl Fn(i64) -> crate::app::Message + 'a,
+) -> super::El<'a>
+{
+    let text = crate::copy::library::text(lang);
+    let mut content = iced::widget::column![filter(
+        lang,
+        exercises,
+        browse.part.as_deref(),
+        move |part| change(Change::Part(part)),
+    )]
+    .spacing(10);
+    if exercises.len() > PAGE
+    {
+        content = content.push(search(lang, &browse.query, move |query| {
+            change(Change::Query(query))
+        }));
+    }
+    let (options, any, more) = page(
+        browse.candidates(exercises, selected),
+        browse.visible,
+        Vec::with_capacity(browse.visible.min(exercises.len())),
+        |mut options, exercise| {
+            options.push(Choice {
+                id: exercise.id,
+                name: &exercise.name,
+            });
+            options
+        },
+    );
+    content = if any
+    {
+        content.push(super::pick_field(label, options, None, move |item| {
+            pick(item.id)
+        }))
+    }
+    else
+    {
+        content.push(super::muted(text.no_matches))
+    };
+    if more
+    {
+        content = content.push(super::wide_secondary_button(
+            text.show_more,
+            change(Change::More),
+        ));
+    }
+    content.into()
+}
+
 pub fn checklist<'a>(
     lang: crate::i18n::Lang,
     exercises: &'a [crate::model::Exercise],

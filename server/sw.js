@@ -9,29 +9,58 @@
 //   1. 注册必须显式 { scope: '/' }，否则 SW 只管 /static/ 管不到页面导航
 //   2. 光有 fetch 缓存不够——首次注册的页面还没被 SW 控制，
 //      导航请求从未经过 SW 就进不了缓存；必须 install 时 addAll 预缓存
-const CACHE = 'train-record-v15';
+const CACHE = 'train-record-v16';
+const ENTRY = '/static/app/';
+const BUNDLE = /^\/static\/app\/[\w-]+\.(?:js|wasm)$/;
 const PRECACHE = [
-    '/static/app/',
     '/static/app/mark.svg',
     '/static/app/manifest.webmanifest',
     '/static/app/icon-192.png',
     '/static/app/icon-512.png',
 ];
 
-self.addEventListener('install', (e) => {
-    // 逐条预缓存：生产环境可能没有 /static/app/（未构建 WASM），
-    // 单条失败不应让整个 Service Worker 安装失败。
-    e.waitUntil(
-        caches.open(CACHE).then((c) =>
-            Promise.all(PRECACHE.map((url) => c.add(url).catch(() => null)))
-        )
-    );
-    self.skipWaiting();
-});
-
 function isStatic(url) {
     return url.origin === self.location.origin && url.pathname.startsWith('/static/');
 }
+
+function isEntry(path) {
+    return path === ENTRY || path === ENTRY + 'index.html';
+}
+
+async function storeApp(cache, response) {
+    if (response.status !== 200 || response.redirected) throw new Error(ENTRY);
+    const html = await response.clone().text();
+    const assets = [];
+    for (const [link] of html.matchAll(/<link\b[^>]*>/gi)) {
+        const path = link.match(/\bhref=["']([^"']+)["']/i)?.[1];
+        if (!path || !BUNDLE.test(path)) continue;
+        const integrity = link.match(/\bintegrity=["']([^"']+)["']/i)?.[1];
+        if (!integrity) throw new Error(path);
+        assets.push({ path, integrity });
+    }
+    if (!assets.some(a => a.path.endsWith('.js')) || !assets.some(a => a.path.endsWith('.wasm'))) {
+        throw new Error(ENTRY);
+    }
+    await Promise.all(assets.map(async ({ path, integrity }) => {
+        if (await cache.match(path)) return;
+        const asset = await fetch(path, { cache: 'no-cache', integrity });
+        if (asset.status !== 200 || asset.redirected) throw new Error(path);
+        await cache.put(path, asset);
+    }));
+    await cache.put(ENTRY, response);
+}
+
+self.addEventListener('install', (e) => {
+    e.waitUntil((async () => {
+        const cache = await caches.open(CACHE);
+        await Promise.all(PRECACHE.map(url => cache.add(url).catch(() => null)));
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        if (windows.some(client => isEntry(new URL(client.url).pathname)) || await caches.match(ENTRY)) {
+            await storeApp(cache, await fetch(ENTRY, { cache: 'no-cache' }));
+        }
+        await self.skipWaiting();
+    })());
+});
 
 self.addEventListener('activate', (e) => {
     e.waitUntil((async () => {
@@ -41,30 +70,21 @@ self.addEventListener('activate', (e) => {
     })());
 });
 
-self.addEventListener('message', (e) => {
-    if (!Array.isArray(e.data?.preload)) return;
-    const assets = e.data.preload.slice(0, 2).filter(href =>
-        typeof href === 'string' && href.startsWith(self.location.origin + '/static/app/') &&
-        /^\/static\/app\/[\w-]+\.(js|wasm)$/.test(href.slice(self.location.origin.length))
-    );
-    e.waitUntil(caches.open(CACHE).then(cache => Promise.all(assets.map(href =>
-        cache.add(new Request(href, { mode: 'same-origin', cache: 'only-if-cached' })).catch(() => null)
-    ))));
-});
-
 async function staticResponse(e, path) {
-    const entry = path === '/static/app/' || path === '/static/app/index.html';
-    const key = entry ? '/static/app/' : e.request;
+    const entry = isEntry(path);
+    const key = entry ? ENTRY : e.request;
     const cache = await caches.open(CACHE).catch(() => null);
     if (!cache) return fetch(e.request);
     if (!entry) {
         const hit = await cache.match(key);
         if (hit) return hit;
+        if (BUNDLE.test(path)) return fetch(e.request);
     }
     try {
         const response = await fetch(e.request);
         if (response.status === 200 && !response.redirected) {
-            e.waitUntil(cache.put(key, response.clone()).catch(() => null));
+            const copy = response.clone();
+            e.waitUntil((entry ? storeApp(cache, copy) : cache.put(key, copy)).catch(() => null));
         }
         return response;
     } catch {

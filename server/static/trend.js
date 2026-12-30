@@ -33,6 +33,7 @@
     });
     legend.forEach((button, i) => button.addEventListener("click", () => {
         const hide = button.getAttribute("aria-pressed") === "true";
+        if (hide && figure.querySelectorAll('.legend button[aria-pressed="true"]').length === 1) return;
         button.setAttribute("aria-pressed", String(!hide));
         chart.querySelectorAll(`.series${i}`).forEach(item => {
             item.style.display = hide ? "none" : "";

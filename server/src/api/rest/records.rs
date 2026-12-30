@@ -345,46 +345,24 @@ pub(crate) async fn record_upsert(
     req: &RecordCreateReq,
 ) -> Result<RecordOut, crate::api::rest::ApiError>
 {
-    // 1. 计划归属：plans 无 user_id → JOIN phases 拿 user_id
-    let plan = sqlx::query_as::<_, crate::models::Plan>(
-        "SELECT p.* FROM plans p
-        INNER JOIN phases ph ON p.phase_id = ph.id
-        WHERE p.id = ? AND ph.user_id = ?",
-    )
-    .bind(plan_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?
-    .ok_or_else(|| crate::api::rest::ApiError::NotFound("计划不存在".to_string()))?;
-
-    // 2. 阶段未归档（归档阶段不可编辑）
-    let phase = sqlx::query_as::<_, crate::models::Phase>(
-        "SELECT * FROM phases WHERE id = ? AND user_id = ?",
-    )
-    .bind(plan.phase_id)
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?
-    .ok_or_else(|| crate::api::rest::ApiError::NotFound("阶段不存在".to_string()))?;
-    if phase.archived
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?;
+    let target = crate::db::record_target(&mut tx, user_id, plan_id, item_id)
+        .await
+        .map_err(crate::api::rest::ApiError::Database)?
+        .ok_or_else(|| crate::api::rest::ApiError::NotFound("计划项不存在".into()))?;
+    if target.archived
     {
         return Err(crate::api::rest::ApiError::Forbidden(
             "归档阶段不可编辑".to_string(),
         ));
     }
 
-    // 3. 计划项属于该计划（双条件防越权）+ 拿 exercise_id
-    let plan_item = sqlx::query_as::<_, crate::models::PlanItem>(
-        "SELECT * FROM plan_items WHERE id = ? AND plan_id = ?",
-    )
-    .bind(item_id)
-    .bind(plan_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(crate::api::rest::ApiError::Database)?
-    .ok_or_else(|| crate::api::rest::ApiError::NotFound("计划项不存在".to_string()))?;
+    let today_dt = target
+        .today
+        .ok_or_else(|| crate::api::rest::ApiError::Conflict("计划日期非今日，未保存记录".into()))?;
 
     // 4. 负数校验（训练数据不可能是负数）
     if req.weight < 0.0 || req.sets < 0 || req.reps < 0 || req.rest < 0
@@ -398,9 +376,9 @@ pub(crate) async fn record_upsert(
     let exercise = sqlx::query_as::<_, crate::models::Exercise>(
         "SELECT * FROM exercises WHERE id = ? AND user_id = ?",
     )
-    .bind(plan_item.exercise_id)
+    .bind(target.exercise_id)
     .bind(user_id)
-    .fetch_optional(pool)
+    .fetch_optional(&mut *tx)
     .await
     .map_err(crate::api::rest::ApiError::Database)?
     .ok_or_else(|| crate::api::rest::ApiError::NotFound("动作不存在".to_string()))?;
@@ -422,17 +400,6 @@ pub(crate) async fn record_upsert(
         .filter(|value| *value == "kg" || *value == "lb")
         .unwrap_or(exercise.default_unit.as_str())
         .to_string();
-
-    // 6. 事务：记录 + 动作库默认设置（多表写入，必须原子）
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(crate::api::rest::ApiError::Database)?;
-
-    let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(crate::api::rest::ApiError::Database)?;
 
     let most_recent = crate::db::today_record(&mut *tx, user_id, item_id, Some(today_dt.as_str()))
         .await
@@ -466,9 +433,9 @@ pub(crate) async fn record_upsert(
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 RETURNING *",
         )
-        .bind(plan_item.id)
-        .bind(phase.id)
-        .bind(plan_item.exercise_id)
+        .bind(item_id)
+        .bind(target.phase_id)
+        .bind(target.exercise_id)
         .bind(&today_dt)
         .bind(req.completed)
         .bind(req.weight)
@@ -489,7 +456,7 @@ pub(crate) async fn record_upsert(
     {
         sqlx::query("UPDATE exercises SET key_points = ? WHERE id = ? AND user_id = ?")
             .bind(&req.key_points)
-            .bind(plan_item.exercise_id)
+            .bind(target.exercise_id)
             .bind(user_id)
             .execute(&mut *tx)
             .await
@@ -509,7 +476,7 @@ pub(crate) async fn record_upsert(
     .bind(req.sets)
     .bind(req.sync_defaults)
     .bind(req.reps)
-    .bind(plan_item.exercise_id)
+    .bind(target.exercise_id)
     .bind(user_id)
     .execute(&mut *tx)
     .await

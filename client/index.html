@@ -462,16 +462,9 @@
       };
 
       if ("serviceWorker" in navigator) {
-        const worker = navigator.serviceWorker;
-        const firstLoad = !worker.controller;
-        worker.register("/sw.js").catch(error => console.warn(error));
-        if (firstLoad) {
-          window.addEventListener("load", async () => {
-            const links = document.querySelectorAll('link[rel="modulepreload"],link[type="application/wasm"]');
-            const registration = await worker.ready;
-            registration.active?.postMessage({ preload: Array.from(links, link => link.href) });
-          }, { once: true });
-        }
+        window.addEventListener("load", () => {
+          navigator.serviceWorker.register("/sw.js").catch(error => console.warn(error));
+        }, { once: true });
       }
     </script>
   </body>

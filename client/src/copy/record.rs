@@ -27,6 +27,8 @@ pub struct Text
     pub mode_std: &'static str,
     pub mode_support: &'static str,
     pub save_record: &'static str,
+    pub stale_plan: &'static str,
+    pub reopen_today: &'static str,
     pub trend: &'static str,
 }
 
@@ -61,6 +63,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             mode_std: "标准",
             mode_support: "自重减支撑",
             save_record: "保存记录",
+            stale_plan: "日期或计划已变，记录未存。请先核对输入。",
+            reopen_today: "返回今日",
             trend: "查看趋势",
         },
         crate::i18n::Lang::En => Text {
@@ -90,6 +94,8 @@ pub fn text(lang: crate::i18n::Lang) -> Text
             mode_std: "Standard",
             mode_support: "Assisted",
             save_record: "Save record",
+            stale_plan: "Not saved. The day or plan changed. Check your entries before leaving.",
+            reopen_today: "Back to Today",
             trend: "View trend",
         },
     }

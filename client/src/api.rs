@@ -2,7 +2,7 @@
 pub enum ApiError
 {
     Unauthorized,
-    Api(String),
+    Api(u16, String),
     Network(String),
     Decode(String),
 }
@@ -14,7 +14,7 @@ impl std::fmt::Display for ApiError
         match self
         {
             ApiError::Unauthorized => write!(formatter, "未登录 / not signed in"),
-            ApiError::Api(message) => write!(formatter, "{message}"),
+            ApiError::Api(_, message) => write!(formatter, "{message}"),
             ApiError::Network(message) => write!(formatter, "网络错误 / network: {message}"),
             ApiError::Decode(message) => write!(formatter, "数据错误 / data: {message}"),
         }
@@ -108,7 +108,7 @@ impl Api
         }
         else
         {
-            Err(ApiError::Api(message))
+            Err(ApiError::Api(status.as_u16(), message))
         }
     }
 

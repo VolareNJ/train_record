@@ -415,11 +415,11 @@ pub fn text_field<'a>(
     .spacing(6)
 }
 
-pub fn pick_field<'a>(
+pub fn pick_field<'a, T: Clone + PartialEq + std::fmt::Display + 'a>(
     label: &'a str,
-    options: Vec<String>,
-    selected: Option<String>,
-    on_select: impl Fn(String) -> crate::app::Message + 'a,
+    options: Vec<T>,
+    selected: Option<T>,
+    on_select: impl Fn(T) -> crate::app::Message + 'a,
 ) -> El<'a>
 {
     iced::widget::column![

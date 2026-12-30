@@ -11,7 +11,8 @@ pub struct State
     hidden: [bool; 3],
     scale: (f64, f64),
     series: iced::widget::canvas::Cache,
-    visible: usize,
+    page: usize,
+    summary_height: f32,
     pub fetch: super::Fetch,
     pub stale: bool,
     error: Option<String>,
@@ -19,6 +20,15 @@ pub struct State
 
 impl State
 {
+    fn toggle_series(&mut self, index: usize)
+    {
+        if self.hidden[index] || self.hidden.iter().filter(|hidden| !**hidden).count() > 1
+        {
+            self.hidden[index] ^= true;
+            self.series.clear();
+        }
+    }
+
     pub fn reusable(&self, id: i64) -> bool
     {
         self.exercise_id == id && !self.stale && (self.data.is_some() || self.fetch.pending())
@@ -44,7 +54,8 @@ pub enum Message
     ),
     Select(usize),
     Toggle(usize),
-    Earlier,
+    Page(usize),
+    SummaryHeight(f32),
 }
 
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
@@ -69,14 +80,38 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::Toggle(series) =>
         {
-            app.stats.hidden[series] ^= true;
-            app.stats.series.clear();
+            app.stats.toggle_series(series);
             iced::Task::none()
         },
-        Message::Earlier =>
+        Message::SummaryHeight(height) =>
         {
-            app.stats.visible += PAGE_SIZE;
+            app.stats.summary_height = height;
             iced::Task::none()
+        },
+        Message::Page(page) =>
+        {
+            let Some(data) = &app.stats.data
+            else
+            {
+                return iced::Task::none();
+            };
+            if page >= data.records.len().div_ceil(PAGE_SIZE)
+            {
+                return iced::Task::none();
+            }
+            app.stats.page = page;
+            let y = if app.is_wide()
+            {
+                0.0
+            }
+            else
+            {
+                app.stats.summary_height
+            };
+            iced::widget::operation::scroll_to(
+                crate::ui::PAGE_SCROLL,
+                iced::widget::operation::AbsoluteOffset { x: 0.0, y },
+            )
         },
         Message::Loaded(id, _) if id != app.stats.exercise_id => iced::Task::none(),
         Message::Loaded(_, result) => match result
@@ -85,7 +120,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             {
                 app.stats.fetch.finish();
                 app.stats.error = None;
-                app.stats.visible = PAGE_SIZE;
+                app.stats.page = 0;
                 app.stats.selected = None;
                 app.stats.series.clear();
                 app.stats.scale = scale(recent(&data.records).iter().flat_map(values));
@@ -314,9 +349,16 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
     ));
 
     content = content.push(inline_chart(app).unwrap_or_else(|| crate::ui::muted(text.no_recent)));
-    let summary = content;
+    let summary = iced::widget::sensor(content)
+        .on_resize(|size| crate::app::Message::Stats(Message::SummaryHeight(size.height)));
+    let page = app.stats.page;
+    let pages = data.records.len().div_ceil(PAGE_SIZE);
     let mut content = iced::widget::column![crate::ui::section_title(text.recent)].spacing(14);
-    for record in data.records.iter().rev().take(app.stats.visible)
+    if pages > 1
+    {
+        content = content.push(pager(text, page, pages));
+    }
+    for record in record_page(&data.records, page).iter().rev()
     {
         let observed = common.observed_label(
             &record.mode,
@@ -387,12 +429,9 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         .spacing(7);
         content = content.push(crate::ui::flat_card(card));
     }
-    if app.stats.visible < data.records.len()
+    if pages > 1
     {
-        content = content.push(crate::ui::wide_secondary_button(
-            text.earlier,
-            crate::app::Message::Stats(Message::Earlier),
-        ));
+        content = content.push(pager(text, page, pages));
     }
 
     crate::ui::detail_page(
@@ -401,6 +440,48 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         back,
         crate::ui::split(app, summary, content),
     )
+}
+
+fn record_page<T>(records: &[T], page: usize) -> &[T]
+{
+    records.rchunks(PAGE_SIZE).nth(page).unwrap_or_default()
+}
+
+fn pager<'a>(text: crate::copy::stats::Text, page: usize, pages: usize) -> crate::ui::El<'a>
+{
+    let jump = |label: &'static str, target| {
+        iced::widget::button(iced::widget::text(label).size(14).height(44).center())
+            .padding([0, 10])
+            .style(crate::style::ghost_button)
+            .on_press_maybe(
+                (page != target).then_some(crate::app::Message::Stats(Message::Page(target))),
+            )
+    };
+    iced::widget::row![
+        jump(text.newest, 0),
+        step(
+            crate::icon::Icon::Back,
+            page.checked_sub(1).map(Message::Page)
+        ),
+        crate::ui::centered(
+            iced::widget::row![
+                iced::widget::text(page + 1)
+                    .size(14)
+                    .font(crate::style::bold()),
+                crate::ui::muted("/"),
+                crate::ui::muted(pages),
+            ]
+            .spacing(5)
+            .align_y(iced::Alignment::Center)
+        ),
+        step(
+            crate::icon::Icon::Go,
+            (page + 1 < pages).then_some(Message::Page(page + 1))
+        ),
+        jump(text.oldest, pages - 1),
+    ]
+    .align_y(iced::Alignment::Center)
+    .into()
 }
 
 fn recent(records: &[crate::model::ExerciseRecord]) -> &[crate::model::ExerciseRecord]
@@ -413,9 +494,9 @@ fn values(record: &crate::model::ExerciseRecord) -> [f64; 3]
     [record.weight, record.one_rm, record.two_rm]
 }
 
-fn step<'a>(icon: crate::icon::Icon, index: Option<usize>) -> crate::ui::El<'a>
+fn step<'a>(icon: crate::icon::Icon, message: Option<Message>) -> crate::ui::El<'a>
 {
-    let color = if index.is_some()
+    let color = if message.is_some()
     {
         crate::style::TEXT
     }
@@ -426,7 +507,7 @@ fn step<'a>(icon: crate::icon::Icon, index: Option<usize>) -> crate::ui::El<'a>
     iced::widget::button(iced::widget::container(icon.draw(18, color)).center(42))
         .style(crate::style::ghost_button)
         .padding(0)
-        .on_press_maybe(index.map(|i| crate::app::Message::Stats(Message::Select(i))))
+        .on_press_maybe(message.map(crate::app::Message::Stats))
         .into()
 }
 
@@ -447,7 +528,10 @@ pub fn inline_chart(app: &crate::app::App) -> Option<crate::ui::El<'_>>
     let sample = &records[selected];
     let labels = [text.weight_line, text.one_rm_line, text.two_rm_line];
     let readout = iced::widget::row![
-        step(crate::icon::Icon::Back, selected.checked_sub(1)),
+        step(
+            crate::icon::Icon::Back,
+            selected.checked_sub(1).map(Message::Select)
+        ),
         crate::ui::centered(
             iced::widget::row![
                 iced::widget::text(sample.date.as_str())
@@ -466,7 +550,7 @@ pub fn inline_chart(app: &crate::app::App) -> Option<crate::ui::El<'_>>
         ),
         step(
             crate::icon::Icon::Go,
-            (selected + 1 < records.len()).then_some(selected + 1)
+            (selected + 1 < records.len()).then_some(Message::Select(selected + 1))
         ),
     ]
     .align_y(iced::Alignment::Center);
@@ -827,6 +911,35 @@ mod tests
         assert!(!state.reusable(8));
         drop(state);
         assert!(handle.is_aborted());
+    }
+
+    #[test]
+    fn record_pages_are_bounded_and_cover_every_record_newest_first()
+    {
+        let records = std::array::from_fn::<_, 2000, _>(|i| i);
+        let pages = records.len().div_ceil(super::PAGE_SIZE);
+        assert_eq!(super::record_page(&records, 0).len(), super::PAGE_SIZE);
+        assert_eq!(super::record_page(&records, pages - 1), &records[..8]);
+        assert!(super::record_page(&records, pages).is_empty());
+        assert!(
+            (0..pages)
+                .flat_map(|page| super::record_page(&records, page).iter().rev())
+                .eq(records.iter().rev())
+        );
+    }
+
+    #[test]
+    fn chart_keeps_at_least_one_series_visible()
+    {
+        let mut state = super::State::default();
+        for i in 0..3
+        {
+            state.toggle_series(i);
+        }
+        assert_eq!(state.hidden, [true, true, false]);
+        state.toggle_series(0);
+        state.toggle_series(2);
+        assert_eq!(state.hidden, [false, true, true]);
     }
 
     #[test]

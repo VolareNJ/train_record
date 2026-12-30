@@ -20,6 +20,7 @@ pub struct State
     pub config_saving: bool,
     config_changed: bool,
     pub saving: bool,
+    stale_plan: bool,
     pub error: Option<String>,
     pub confirm_delete: bool,
 }
@@ -120,7 +121,8 @@ pub enum Message
 pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::app::Message>
 {
     let text = crate::copy::record::text(app.lang);
-    if app.record.saving && !matches!(message, Message::Saved(_) | Message::Deleted(_))
+    if app.record.stale_plan
+        || app.record.saving && !matches!(message, Message::Saved(_) | Message::Deleted(_))
     {
         return iced::Task::none();
     }
@@ -253,6 +255,12 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                     },
                 );
                 refresh_training(app)
+            },
+            Err(crate::api::ApiError::Api(403 | 404 | 409, _)) =>
+            {
+                app.record.saving = false;
+                app.record.stale_plan = true;
+                iced::Task::none()
             },
             Err(error) =>
             {
@@ -590,7 +598,7 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         crate::app::Message::OpenStats(state.exercise_id, state.exercise_name.clone()),
     ));
 
-    if state.record_id.is_some()
+    if state.record_id.is_some() && !state.stale_plan
     {
         if state.confirm_delete
         {
@@ -622,11 +630,18 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
         }
     }
 
-    crate::ui::form_page(
-        app,
-        state.exercise_name.as_str(),
-        crate::app::Nav::Home(crate::app::Tab::Today),
-        crate::ui::split(app, content, details),
+    let back = crate::app::Nav::Home(crate::app::Tab::Today);
+    let action = if state.stale_plan
+    {
+        crate::ui::form_action(
+            text.reopen_today,
+            false,
+            Some(text.stale_plan),
+            crate::app::Message::Nav(back),
+        )
+    }
+    else
+    {
         crate::ui::form_action(
             if state.saving || state.config_saving
             {
@@ -639,6 +654,13 @@ pub fn view(app: &crate::app::App) -> crate::ui::El<'_>
             state.saving || state.config_saving,
             state.error.as_deref(),
             crate::app::Message::Record(Message::Save),
-        ),
+        )
+    };
+    crate::ui::form_page(
+        app,
+        state.exercise_name.as_str(),
+        back,
+        crate::ui::split(app, content, details),
+        action,
     )
 }

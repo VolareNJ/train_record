@@ -354,4 +354,44 @@ async fn record_writes_scope_to_local_today_and_isolate_users()
         .await
         .unwrap();
     assert_eq!(weight, 61.0);
+
+    for delta in ["-1 day", "+1 day"]
+    {
+        sqlx::query("UPDATE plans SET date = date('now','localtime', ?) WHERE id = 1")
+            .bind(delta)
+            .execute(&pool)
+            .await
+            .unwrap();
+        request(
+            &mut app,
+            "POST",
+            "/api/v1/plans/1/items/1/records",
+            serde_json::json!({
+                "weight": 99.0, "sets": 9, "reps": 7, "completed": true,
+                "key_points": "stale", "sync_defaults": true
+            }),
+            409,
+        )
+        .await;
+    }
+    let unchanged: (i64, f64, f64, bool) = sqlx::query_as(
+        "SELECT COUNT(*), MIN(r.weight), MAX(r.weight), e.key_points != 'stale'
+         FROM records r JOIN exercises e ON e.id = r.exercise_id
+         WHERE e.user_id = 1 AND r.plan_item_id = 1 GROUP BY e.id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unchanged, (2, 40.0, 61.0, true));
+
+    let historical = request(
+        &mut app,
+        "PATCH",
+        "/api/v1/records/1",
+        serde_json::json!({"weight": 42.5}),
+        200,
+    )
+    .await;
+    assert_eq!(historical["record_date"], yesterday);
+    assert_eq!(historical["weight"], 42.5);
 }

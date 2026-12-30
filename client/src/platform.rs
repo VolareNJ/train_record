@@ -342,27 +342,14 @@ pub fn weekday_index(year: i32, month: u32, day: u32) -> u32
 
 pub fn valid_date(value: &str) -> bool
 {
-    if value.len() != 10
-    {
-        return false;
-    }
-    let mut parts = value.split('-');
-    let (Some(year), Some(month), Some(day), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else
-    {
-        return false;
-    };
-    let (Ok(year), Ok(month), Ok(day)) = (
-        year.parse::<i32>(),
-        month.parse::<u32>(),
-        day.parse::<u32>(),
-    )
-    else
-    {
-        return false;
-    };
-    year > 1900 && (1..=12).contains(&month) && day >= 1 && day <= days_in_month(year, month)
+    value.len() == 10
+        && value.bytes().enumerate().all(|(i, byte)| match i
+        {
+            4 | 7 => byte == b'-',
+            _ => byte.is_ascii_digit(),
+        })
+        && value >= "1901-01-01"
+        && day_number(value).is_some()
 }
 
 pub fn open_url(url: &str)
@@ -434,6 +421,10 @@ mod tests
         assert!(crate::platform::valid_date("2026-10-29"));
         assert!(!crate::platform::valid_date("2026-02-30"));
         assert!(!crate::platform::valid_date("2026-1-1"));
+        assert!(!crate::platform::valid_date("2026-1-001"));
+        assert!(!crate::platform::valid_date("2026-+1-01"));
+        assert!(!crate::platform::valid_date("1900-12-31"));
+        assert!(crate::platform::valid_date("2028-02-29"));
         assert!(!crate::platform::valid_date(""));
     }
 }

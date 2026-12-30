@@ -1037,57 +1037,25 @@ pub async fn record_form(
 pub async fn record_save(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
     crate::handlers::auth::AuthUser(user): crate::handlers::auth::AuthUser,
+    page: crate::page::Page,
     axum::extract::Path((plan_id, item_id)): axum::extract::Path<(i64, i64)>,
     axum::extract::Form(form): axum::extract::Form<RecordForm>,
 ) -> Result<axum::response::Redirect, crate::error::AppError>
 {
     let pool = state.pool.read().await.clone();
-
-    // 1. 签名：State + AuthUser + Path((plan_id, item_id)) + Form(form)
-    // 2. 验证归属（同 record_form）
-    let current_plan = sqlx::query_as::<_, crate::models::Plan>(
-        "SELECT p.* FROM plans p
-        INNER JOIN phases ph ON p.phase_id = ph.id
-        WHERE p.id = ? AND ph.user_id = ?",
-    )
-    .bind(plan_id)
-    .bind(user.id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?
-    .ok_or_else(|| {
-        crate::error::AppError::NotFound("No plan found in such user and phase".to_string())
-    })?;
-
-    let phase = sqlx::query_as::<_, crate::models::Phase>(
-        "SELECT * FROM phases WHERE id = ? AND user_id = ?",
-    )
-    .bind(current_plan.phase_id)
-    .bind(user.id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?
-    .ok_or_else(|| crate::error::AppError::NotFound("No phase found".to_string()))?;
-    if phase.archived
+    let mut tx = pool.begin().await?;
+    let target = crate::db::record_target(&mut tx, user.id, plan_id, item_id)
+        .await?
+        .ok_or_else(|| crate::error::AppError::NotFound("No plan item found".into()))?;
+    if target.archived
     {
         return Err(crate::error::AppError::Forbidden(
             "Can not edit archived phase".to_string(),
         ));
     }
-    // 2.5 验证计划项属于该计划（双条件防越权）+ 拿 exercise_id
-    //     【教学：record_save 和 record_form 必须做同样的归属验证】
-    //     不只是"重复代码"问题：POST 可以被绕过前端直接发请求，
-    //     不验证 plan_item 属于该 plan，就能拿别人的计划项 id 往自己库里插。
-    //     顺便拿到 exercise_id（INSERT 要用）。
-    let plan_item = sqlx::query_as::<_, crate::models::PlanItem>(
-        "SELECT * FROM plan_items WHERE id = ? AND plan_id = ?",
-    )
-    .bind(item_id)
-    .bind(current_plan.id)
-    .fetch_optional(&pool)
-    .await
-    .map_err(crate::error::AppError::Database)?
-    .ok_or_else(|| crate::error::AppError::NotFound("No plan item found".to_string()))?;
+    let today_dt = target
+        .today
+        .ok_or_else(|| crate::error::AppError::Validation(stale_plan_text(&page).into()))?;
     // 3. parse 数字字段：weight → f64，sets/reps/rest → i64
     //    （parse 失败 → Validation；负数 → Validation）
     let weight = form
@@ -1116,14 +1084,6 @@ pub async fn record_save(
     // 【M4 修订：已完成标记】
     // checkbox 勾选 → form.completed = Some("1") → true；未勾选 → None → false
     let completed = form.completed.as_deref() == Some("1");
-    let mut tx = pool
-        .begin()
-        .await
-        .map_err(crate::error::AppError::Database)?;
-    let today_dt = sqlx::query_scalar::<_, String>("SELECT date('now', 'localtime')")
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(crate::error::AppError::Database)?;
     let most_recent_record =
         crate::db::today_record(&mut *tx, user.id, item_id, Some(today_dt.as_str()))
             .await
@@ -1177,9 +1137,9 @@ pub async fn record_save(
                 weight, sets, reps, rest, feeling, strategy, key_points, mode)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
-            .bind(plan_item.id)
-            .bind(phase.id)
-            .bind(plan_item.exercise_id)
+            .bind(item_id)
+            .bind(target.phase_id)
+            .bind(target.exercise_id)
             .bind(&today_dt)
             .bind(completed)
             .bind(weight)
@@ -1207,7 +1167,7 @@ pub async fn record_save(
     {
         sqlx::query("UPDATE exercises SET key_points = ? WHERE id = ? AND user_id = ?")
             .bind(&form.key_points)
-            .bind(plan_item.exercise_id)
+            .bind(target.exercise_id)
             .bind(user.id)
             .execute(&mut *tx)
             .await
@@ -1228,7 +1188,7 @@ pub async fn record_save(
     .bind(&form.mode)
     .bind(&form.bar_weight)
     .bind(&form.unit)
-    .bind(plan_item.exercise_id)
+    .bind(target.exercise_id)
     .bind(user.id)
     .execute(&mut *tx)
     .await
@@ -1249,7 +1209,7 @@ pub async fn record_save(
         )
         .bind(sets)
         .bind(reps)
-        .bind(plan_item.exercise_id)
+        .bind(target.exercise_id)
         .bind(user.id)
         .execute(&mut *tx)
         .await
@@ -1260,6 +1220,18 @@ pub async fn record_save(
         .map_err(crate::error::AppError::Database)?;
     // 7. 重定向回 /today（今日页刷新后显示  已训练）
     Ok(axum::response::Redirect::to("/today"))
+}
+
+fn stale_plan_text(page: &crate::page::Page) -> &'static str
+{
+    if page.english
+    {
+        "Not saved. This plan is no longer for today. Reopen Today."
+    }
+    else
+    {
+        "计划日期非今日，记录未存。请返回今日页重开。"
+    }
 }
 
 // ============================================================

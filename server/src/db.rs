@@ -169,6 +169,38 @@ pub(crate) async fn previous_completed(
     .await
 }
 
+#[derive(sqlx::FromRow)]
+pub(crate) struct RecordTarget
+{
+    pub phase_id: i64,
+    pub exercise_id: i64,
+    pub archived: bool,
+    pub today: Option<String>,
+}
+
+pub(crate) async fn record_target(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    user_id: i64,
+    plan_id: i64,
+    item_id: i64,
+) -> Result<Option<RecordTarget>, sqlx::Error>
+{
+    sqlx::query_as::<_, RecordTarget>(
+        "SELECT p.phase_id, pi.exercise_id, ph.archived,
+                CASE WHEN p.date = date('now','localtime') THEN p.date END AS today
+         FROM plan_items pi
+         JOIN plans p ON p.id = pi.plan_id
+         JOIN phases ph ON ph.id = p.phase_id
+         JOIN exercises e ON e.id = pi.exercise_id AND e.user_id = ph.user_id
+         WHERE ph.user_id = ? AND p.id = ? AND pi.id = ?",
+    )
+    .bind(user_id)
+    .bind(plan_id)
+    .bind(item_id)
+    .fetch_optional(&mut **tx)
+    .await
+}
+
 pub(crate) async fn today_record(
     executor: impl sqlx::SqliteExecutor<'_>,
     user_id: i64,

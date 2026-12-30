@@ -192,6 +192,7 @@ impl State
     fn set_date(&mut self, value: String)
     {
         self.date = value;
+        self.error = None;
         self.picker.close();
     }
 
@@ -199,17 +200,15 @@ impl State
     {
         if let Some(date) = self.picker.change(change, &self.date)
         {
-            self.date = date;
+            self.set_date(date);
         }
     }
 
     fn shortcut(&mut self, delta: i64)
     {
-        let date = crate::platform::add_days(&crate::platform::today(), delta);
-        self.picker.close();
-        if let Some(date) = date
+        if let Some(date) = crate::platform::add_days(&crate::platform::today(), delta)
         {
-            self.date = date;
+            self.set_date(date);
         }
     }
 }
@@ -224,7 +223,7 @@ pub enum Message
     Template(Option<i64>),
     Browse(crate::ui::exercises::Change),
     Toggle(i64, bool),
-    Pick(String),
+    Pick(i64),
     ItemSets(usize, String),
     ItemReps(usize, String),
     Load(usize, crate::weight::Change),
@@ -259,17 +258,10 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         {
             crate::ui::exercises::toggle(&mut state.selected, id, selected)
         },
-        Message::Pick(label) =>
+        Message::Pick(id) =>
         {
-            if let Some(exercise) = app
-                .plans
-                .exercises
-                .iter()
-                .find(|exercise| exercise.name == label)
-                && !state
-                    .items
-                    .iter()
-                    .any(|item| item.exercise_id == exercise.id)
+            if let Some(exercise) = app.plans.exercise(id)
+                && !state.items.iter().any(|item| item.exercise_id == id)
             {
                 let body = app.user.as_ref().and_then(|u| u.body_weight);
                 state.items.push(Item::new(exercise, None, body));
@@ -387,6 +379,11 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
                 Ok(plan) =>
                 {
                     app.today.data = None;
+                    if let Some((year, month)) = crate::platform::parse_year_month(&plan.date)
+                    {
+                        app.plans.calendar_year = year;
+                        app.plans.calendar_month = month;
+                    }
                     let editing = state.id.is_some();
                     app.notify(crate::app::Notice::Saved);
                     if editing
@@ -554,37 +551,16 @@ fn editor(app: &crate::app::App, id: i64) -> crate::ui::El<'_>
     let text = crate::copy::plan::text(app.lang);
     let common = crate::copy::common(app.lang);
     let state = &app.plan_form;
-    let browse = &state.browse;
-    let change = |change: crate::ui::exercises::Change| {
-        crate::app::Message::PlanForm(Message::Browse(change))
-    };
-    let mut content = iced::widget::column![crate::ui::exercises::filter(
+    let mut content = iced::widget::column![crate::ui::exercises::picker(
         app.lang,
+        text.add_exercise,
         &app.plans.exercises,
-        browse.part.as_deref(),
-        move |value| change(crate::ui::exercises::Change::Part(value)),
+        &state.browse,
+        |id| state.items.iter().any(|item| item.exercise_id == id),
+        |change| crate::app::Message::PlanForm(Message::Browse(change)),
+        |id| crate::app::Message::PlanForm(Message::Pick(id)),
     )]
     .spacing(12);
-    if app.plans.exercises.len() > crate::ui::exercises::PAGE
-    {
-        content = content.push(crate::ui::exercises::search(
-            app.lang,
-            &browse.query,
-            move |query| change(crate::ui::exercises::Change::Query(query)),
-        ));
-    }
-    let options = browse
-        .candidates(&app.plans.exercises, |id| {
-            state.items.iter().any(|item| item.exercise_id == id)
-        })
-        .map(|exercise| exercise.name.clone())
-        .collect();
-    content = content.push(crate::ui::pick_field(
-        text.add_exercise,
-        options,
-        None,
-        |label| crate::app::Message::PlanForm(Message::Pick(label)),
-    ));
     for (index, item) in state.items.iter().enumerate()
     {
         let send = crate::app::Message::PlanForm;
@@ -832,8 +808,15 @@ fn date_picker_closes_on_input_shortcut_and_pick()
     state.shortcut(0);
     assert_eq!(state.date, crate::platform::today());
     assert_eq!(state.picker.month(), None);
+    state.error = Some(
+        crate::copy::plan::text(crate::i18n::Lang::Zh)
+            .invalid_date
+            .into(),
+    );
     state.change_calendar(crate::ui::calendar::Change::Toggle);
+    assert!(state.error.is_some());
     state.change_calendar(crate::ui::calendar::Change::Pick("2024-02-29".into()));
     assert_eq!(state.date, "2024-02-29");
+    assert!(state.error.is_none());
     assert_eq!(state.picker.month(), None);
 }

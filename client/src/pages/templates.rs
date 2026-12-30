@@ -85,11 +85,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
         },
         Message::New =>
         {
-            app.template_form = crate::pages::template_form::State::new(
-                app.templates.phase_id,
-                app.templates.phase_name.clone(),
-                &app.templates.exercises,
-            );
+            app.template_form = crate::pages::template_form::State::default();
             app.route = crate::app::Nav::TemplateForm;
             iced::Task::none()
         },
@@ -101,12 +97,7 @@ pub fn update(app: &mut crate::app::App, message: Message) -> iced::Task<crate::
             }
             if let Some(template) = app.templates.items.iter().find(|item| item.id == id)
             {
-                app.template_form = crate::pages::template_form::State::from_template(
-                    app.templates.phase_id,
-                    app.templates.phase_name.clone(),
-                    template,
-                    &app.templates.exercises,
-                );
+                app.template_form = crate::pages::template_form::State::from_template(template);
                 app.route = crate::app::Nav::TemplateForm;
             }
             iced::Task::none()
