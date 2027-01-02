@@ -227,6 +227,10 @@
         let last = "";
         let gesture = null;
         let fieldY = 0;
+        const cancelTouch = () => {
+          stopMomentum();
+          gesture = null;
+        };
         let mode = -1;
         let hoveredMode = 0;
         let tabbing = false;
@@ -245,6 +249,7 @@
           if (!(event.relatedTarget instanceof HTMLCanvasElement)) send("Escape");
         });
         window.trainRecordClearInput = () => {
+          cancelTouch();
           tabbing = false;
           if (document.activeElement === input) {
             input.blur();
@@ -333,13 +338,152 @@
             { transform: "scale(1.65)", opacity: 0 }
           ], { duration: 290, easing: "ease-out" });
         };
+        const VELOCITY_WINDOW = 100;
+        const SAMPLE_KEEP = 140;
+        const RELEASE_PAUSE = 80;
+        const MIN_SPAN = 6;
+        const MIN_DISTANCE = 3;
+        const MIN_SPEED = 0.3;
+        const MAX_SPEED = 3;
+        const DECAY = 220;
+        const MAX_DURATION = 600;
+        const MAX_FRAME = 40;
+        const MAX_STEP = 120;
+        const STOP_SPEED = 0.04;
+        let momentum = null;
+        const stopMomentum = () => {
+          if (!momentum) return false;
+          const state = momentum;
+          momentum = null;
+          if (state.frame) cancelAnimationFrame(state.frame);
+          return true;
+        };
+        const emitWheel = (target, delta, x, y) => {
+          target.dispatchEvent(new WheelEvent("wheel", {
+            deltaY: delta / (window.devicePixelRatio || 1),
+            clientX: x, clientY: y, bubbles: true, cancelable: true
+          }));
+        };
+        const pushSample = (samples, t, y) => {
+          if (!Number.isFinite(t) || !Number.isFinite(y)) return;
+          if (samples.length) {
+            const last = samples[samples.length - 1];
+            if (t < last.t) return;
+            if (t === last.t) {
+              last.y = y;
+              return;
+            }
+          }
+          samples.push({ t, y });
+          const cutoff = t - SAMPLE_KEEP;
+          while (samples.length > 1 && samples[0].t < cutoff) samples.shift();
+          if (samples.length > 32) samples.splice(0, samples.length - 32);
+        };
+        const track = (gesture, event) => {
+          if (!gesture || gesture.action === "chart") return;
+          if (typeof event.getCoalescedEvents === "function") {
+            for (const point of event.getCoalescedEvents() || []) {
+              pushSample(gesture.samples, point.timeStamp, point.clientY);
+            }
+          }
+          pushSample(gesture.samples, event.timeStamp, event.clientY);
+        };
+        const releaseVelocity = (gesture, event) => {
+          const { samples } = gesture;
+          if (!samples.length) return 0;
+          const last = samples[samples.length - 1];
+          const now = event.timeStamp;
+          if (!Number.isFinite(now) || now < last.t || now - last.t > RELEASE_PAUSE) return 0;
+          const cutoff = last.t - VELOCITY_WINDOW;
+          let first = samples.length - 1;
+          while (first > 0 && samples[first - 1].t >= cutoff) first--;
+          let direction = 0;
+          let anchor = null;
+          let accumulated = 0;
+          for (let i = samples.length - 1; i > first; i--) {
+            const dy = samples[i].y - samples[i - 1].y;
+            if (dy === 0) continue;
+            const sign = Math.sign(dy);
+            if (sign !== direction) {
+              if (Math.abs(accumulated) >= MIN_DISTANCE) break;
+              direction = sign;
+              accumulated = dy;
+            } else {
+              accumulated += dy;
+            }
+            anchor = samples[i - 1];
+          }
+          if (!anchor) return 0;
+          const elapsed = now - anchor.t;
+          const moved = anchor.y - last.y;
+          if (elapsed < MIN_SPAN || Math.abs(moved) < MIN_DISTANCE) return 0;
+          return moved / elapsed;
+        };
+        const momentumTick = now => {
+          const state = momentum;
+          if (!state) return;
+          state.frame = 0;
+          const elapsed = now - state.start;
+          if (!Number.isFinite(elapsed) || elapsed >= MAX_DURATION ||
+              !window.trainRecordMotionAllowed() || !state.target.isConnected) {
+            stopMomentum();
+            return;
+          }
+          let dt = now - state.last;
+          if (!(dt > 0)) {
+            state.frame = requestAnimationFrame(momentumTick);
+            return;
+          }
+          state.last = now;
+          dt = Math.min(dt, MAX_FRAME);
+          const decay = Math.exp(-dt / DECAY);
+          let delta = state.velocity * DECAY * (1 - decay);
+          state.velocity *= decay;
+          delta = Math.max(-MAX_STEP, Math.min(MAX_STEP, delta));
+          if (Math.abs(delta) >= 0.05) {
+            emitWheel(state.target, delta, state.x, state.y);
+            if (momentum !== state) return;
+          }
+          if (Math.abs(state.velocity) >= STOP_SPEED && now - state.start < MAX_DURATION) {
+            state.frame = requestAnimationFrame(momentumTick);
+          } else {
+            momentum = null;
+          }
+        };
+        const startMomentum = (velocity, event, gesture) => {
+          stopMomentum();
+          if (!Number.isFinite(velocity) ||
+              !window.trainRecordMotionAllowed() ||
+              !(event.target instanceof HTMLCanvasElement)) return;
+          const speed = Math.min(Math.abs(velocity), MAX_SPEED);
+          if (speed < MIN_SPEED) return;
+          const start = performance.now();
+          const state = {
+            target: event.target, x: gesture.x, y: gesture.y,
+            velocity: Math.sign(velocity) * speed,
+            start, last: start, frame: 0
+          };
+          momentum = state;
+          state.frame = requestAnimationFrame(momentumTick);
+        };
+
         const canvasTouch = event => event.isTrusted && event.pointerType === "touch" &&
           event.target instanceof HTMLCanvasElement;
         document.addEventListener("touchstart", event => {
-          if (event.target instanceof HTMLCanvasElement && (!event.cancelable || event.touches.length > 1)) {
+          if (!(event.target instanceof HTMLCanvasElement)) return;
+          if (event.touches.length > 1) cancelTouch();
+          if (!event.cancelable || event.touches.length > 1) {
             event.stopPropagation();
           }
         }, { capture: true, passive: true });
+        document.addEventListener("wheel", event => {
+          if (event.isTrusted) stopMomentum();
+        }, { capture: true, passive: true });
+        window.addEventListener("blur", () => cancelTouch());
+        document.addEventListener("visibilitychange", () => {
+          if (document.hidden) cancelTouch();
+        });
+        window.addEventListener("pagehide", () => cancelTouch());
         const moveCursor = event => {
           event.target.dispatchEvent(new PointerEvent("pointermove", {
             pointerType: "mouse", button: -1, bubbles: true,
@@ -348,6 +492,7 @@
         };
         document.addEventListener("pointerdown", event => {
           if (event.isTrusted) tabbing = false;
+          const interrupted = event.isTrusted ? stopMomentum() : false;
           if (!canvasTouch(event)) return;
           if (event.cancelable) event.preventDefault();
           event.stopPropagation();
@@ -355,13 +500,18 @@
             gesture = null;
             return;
           }
-          gesture = { start: event, y: event.clientY, action: "tap" };
+          gesture = {
+            start: event, y: event.clientY, x: event.clientX, action: "tap",
+            suppressTap: interrupted, samples: []
+          };
+          track(gesture, event);
           moveCursor(event);
         }, true);
         document.addEventListener("pointermove", event => {
           if (!canvasTouch(event)) return;
           event.stopPropagation();
           if (gesture?.start.pointerId !== event.pointerId) return;
+          track(gesture, event);
           const { start, y } = gesture;
           if (gesture.action === "tap") {
             const dx = event.clientX - start.clientX;
@@ -375,21 +525,32 @@
             return;
           }
           gesture.y = event.clientY;
-          event.target.dispatchEvent(new WheelEvent("wheel", {
-            deltaY: (y - event.clientY) / window.devicePixelRatio,
-            clientX: event.clientX, clientY: event.clientY, bubbles: true, cancelable: true
-          }));
+          gesture.x = event.clientX;
+          emitWheel(event.target, y - event.clientY, event.clientX, event.clientY);
         }, true);
-        document.addEventListener("pointercancel", () => { gesture = null; }, true);
+        document.addEventListener("pointercancel", () => cancelTouch(), true);
         document.addEventListener("pointerup", event => {
           if (!canvasTouch(event)) return;
-          if (gesture?.start.pointerId !== event.pointerId || gesture.action !== "tap") {
+          const current = gesture;
+          if (!current || current.start.pointerId !== event.pointerId) {
+            event.stopPropagation();
+            return;
+          }
+          if (current.action !== "tap") {
             event.stopPropagation();
             gesture = null;
+            if (current.action === "scroll") {
+              const velocity = releaseVelocity(current, event);
+              if (velocity) startMomentum(velocity, event, current);
+            }
+            return;
+          }
+          if (current.suppressTap) {
+            event.stopPropagation();
             return;
           }
           feedback(event);
-          event.target.dispatchEvent(new PointerEvent("pointerdown", gesture.start));
+          event.target.dispatchEvent(new PointerEvent("pointerdown", current.start));
         }, true);
         document.addEventListener("pointerup", event => {
           if (event.isTrusted && event.pointerType === "mouse" && event.button === 0 &&
@@ -399,8 +560,13 @@
         });
         document.addEventListener("touchend", event => {
           if (gesture?.action !== "tap" || !(event.target instanceof HTMLCanvasElement)) return;
-          const { start } = gesture;
+          const { start, suppressTap } = gesture;
           gesture = null;
+          if (suppressTap) {
+            event.stopPropagation();
+            if (event.cancelable) event.preventDefault();
+            return;
+          }
           focusField(event.target, start.clientY);
         });
 
