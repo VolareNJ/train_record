@@ -9,7 +9,7 @@
 //   1. 注册必须显式 { scope: '/' }，否则 SW 只管 /static/ 管不到页面导航
 //   2. 光有 fetch 缓存不够——首次注册的页面还没被 SW 控制，
 //      导航请求从未经过 SW 就进不了缓存；必须 install 时 addAll 预缓存
-const CACHE = 'train-record-v16';
+const CACHE = 'train-record-v17';
 const ENTRY = '/static/app/';
 const BUNDLE = /^\/static\/app\/[\w-]+\.(?:js|wasm)$/;
 const PRECACHE = [
